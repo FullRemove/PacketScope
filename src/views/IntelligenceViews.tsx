@@ -195,20 +195,20 @@ export function ApplicationIntelligenceView({ refreshSignal }: { refreshSignal: 
         />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-        <div className="ps-panel p-4">
+      <div className="ps-panel grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-[var(--ps-border-subtle)] text-xs">
+        <div className="p-4">
           <p className="font-medium text-emerald-400">{t('confHighTitle')}</p>
           <p className="text-slate-400 mt-1 leading-relaxed">{t('confHighDesc')}</p>
         </div>
-        <div className="ps-panel p-4">
+        <div className="p-4">
           <p className="font-medium text-blue-400">{t('confMediumTitle')}</p>
           <p className="text-slate-400 mt-1 leading-relaxed">{t('confMediumDesc')}</p>
         </div>
-        <div className="ps-panel p-4">
+        <div className="p-4">
           <p className="font-medium text-amber-400">{t('confLowTitle')}</p>
           <p className="text-slate-400 mt-1 leading-relaxed">{t('confLowDesc')}</p>
         </div>
-        <div className="ps-panel p-4">
+        <div className="p-4">
           <p className="font-medium text-slate-300">{t('confUnclassTitle')}</p>
           <p className="text-slate-400 mt-1 leading-relaxed">{t('confUnclassDesc')}</p>
         </div>
@@ -229,7 +229,7 @@ export function ApplicationIntelligenceView({ refreshSignal }: { refreshSignal: 
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 border-y border-slate-800/70 py-3">
+          <div className="ps-metric-strip grid-cols-2 lg:grid-cols-4">
             <div>
               <p className="text-[11px] text-slate-400">{t('tlsKpiTotal')}</p>
               <p className="font-mono tabular-nums text-lg font-semibold text-white mt-0.5" dir="ltr">
@@ -279,7 +279,7 @@ export function ApplicationIntelligenceView({ refreshSignal }: { refreshSignal: 
                   <th className="py-2.5 ps-3 font-medium text-end">{t('trafficPacketsCol')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-[var(--ps-border-subtle)]">
                 {!tlsIntel || tlsIntel.fingerprints.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-500">
@@ -331,7 +331,7 @@ export function ApplicationIntelligenceView({ refreshSignal }: { refreshSignal: 
                   <th className="py-2.5 ps-3 font-medium text-end">{t('trafficPacketsCol')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-[var(--ps-border-subtle)]">
                 {filteredSummary.length === 0 ? (
                   <tr><td colSpan={5} className="py-8 text-center text-slate-500">{t('appsNoTelemetry')}</td></tr>
                 ) : (
@@ -370,7 +370,7 @@ export function ApplicationIntelligenceView({ refreshSignal }: { refreshSignal: 
                   <th className="py-2.5 ps-3 font-medium text-start">{t('appsModeConfidenceCol')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-[var(--ps-border-subtle)]">
                 {filteredDetections.length === 0 ? (
                   <tr><td colSpan={6} className="py-8 text-center text-slate-500">{t('appsNoRecords')}</td></tr>
                 ) : (
@@ -709,7 +709,7 @@ export function ProtocolAnalysisView({
               <th className="py-2.5 ps-4 font-medium text-start">{t('trafficLastSeen')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--ps-border-subtle)]">
             {filteredSummary.length === 0 ? (
               <tr>
                 <td colSpan={7} className="py-8 text-center text-slate-500">
@@ -761,7 +761,7 @@ export function ProtocolAnalysisView({
               <th className="py-2.5 ps-3 font-medium text-start">{t('protoEvidenceCol')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--ps-border-subtle)]">
             {filteredRecent.length === 0 ? (
               <tr>
                 <td colSpan={6} className="py-8 text-center text-slate-500">
@@ -997,7 +997,7 @@ export function StunTurnView({ refreshSignal }: { refreshSignal: number }) {
               <th className="py-2.5 ps-2 font-medium text-start">{t('colConfidence')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--ps-border-subtle)]">
             {events.length === 0 ? (
               <tr>
                 <td colSpan={8} className="py-10 text-center text-slate-500">
@@ -1056,7 +1056,7 @@ export function StunTurnView({ refreshSignal }: { refreshSignal: number }) {
               <th className="py-2.5 ps-3 font-medium text-start">{t('stunLastObservedCol')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--ps-border-subtle)]">
             {udpFlows.length === 0 ? (
               <tr><td colSpan={6} className="py-6 text-center text-slate-500">{t('stunNoUdpFlows')}</td></tr>
             ) : (

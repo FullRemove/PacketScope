@@ -54,7 +54,7 @@ export function VoipSignalingPackChart({
       </div>
 
       {/* Telemetry Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 border-y border-slate-800/70 py-3">
+      <div className="ps-metric-strip grid-cols-2 lg:grid-cols-4">
         <div>
           <p className="text-[11px] text-slate-400">{t('protoSignalingPackTotal')}</p>
           <p className="font-mono tabular-nums text-lg font-semibold text-emerald-400 mt-0.5">
@@ -268,7 +268,7 @@ export function VoipSignalingPackChart({
               </div>
             )}
 
-            <div className="divide-y divide-slate-800/60 border border-slate-800/80 rounded-lg bg-[#070B14]/60">
+            <div className="divide-y divide-[var(--ps-border-subtle)] border border-[var(--ps-border-subtle)] rounded-lg bg-[#060911]/65 overflow-hidden">
               {pack.circles.map((circle) => {
                 const isActive = activeCircle?.protocol === circle.protocol;
                 return (

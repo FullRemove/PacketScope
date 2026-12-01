@@ -92,7 +92,7 @@ export function TopologyGraphPanel({ sensorId, refreshSignal, onInspectIp }: Top
         <div className="ps-empty-well h-52 px-4">{t('topoEmpty')}</div>
       ) : (
         <div className="space-y-3">
-          <div className="ps-panel-muted overflow-x-auto p-2" dir="ltr">
+          <div className="ps-panel-muted overflow-x-auto p-3" dir="ltr">
             <svg
               viewBox={`0 0 ${layout.width} ${layout.height}`}
               className="w-full h-auto min-w-[680px] block"
@@ -117,15 +117,15 @@ export function TopologyGraphPanel({ sensorId, refreshSignal, onInspectIp }: Top
                   const d = sameColumn
                     ? `M ${src.x} ${src.y} C ${src.x + 85} ${src.y}, ${dst.x + 85} ${dst.y}, ${dst.x} ${dst.y}`
                     : `M ${src.x} ${src.y} C ${(src.x + dst.x) / 2} ${src.y}, ${(src.x + dst.x) / 2} ${dst.y}, ${dst.x} ${dst.y}`;
-                  const strokeWidth = Math.min(4.5, Math.max(1.2, Math.log2(edge.packetCount + 1) * 0.75));
+                  const strokeWidth = Math.min(4.5, Math.max(1.25, Math.log2(edge.packetCount + 1) * 0.75));
                   return (
                     <path
                       key={edge.id}
                       d={d}
                       fill="none"
-                      stroke={isHighlighted ? '#38BDF8' : edge.isExternal ? '#22C55E' : '#3B82F6'}
+                      stroke={isHighlighted ? '#38BDF8' : edge.isExternal ? '#34D399' : '#60A5FA'}
                       strokeWidth={isHighlighted ? strokeWidth + 1 : strokeWidth}
-                      strokeOpacity={isHighlighted ? 0.92 : selectedNodeId ? 0.14 : 0.38}
+                      strokeOpacity={isHighlighted ? 0.92 : selectedNodeId ? 0.14 : 0.4}
                       className="cursor-pointer transition-opacity"
                       onMouseEnter={() => setHoveredEdgeId(edge.id)}
                       onMouseLeave={() => setHoveredEdgeId(null)}
@@ -167,13 +167,13 @@ export function TopologyGraphPanel({ sensorId, refreshSignal, onInspectIp }: Top
                       y="-13"
                       width="165"
                       height="26"
-                      rx="6"
-                      fill={isSelected ? '#1E3A8A' : '#0D1526'}
-                      stroke={isSelected ? '#60A5FA' : '#1E293B'}
-                      strokeWidth={isSelected ? 1.6 : 1}
+                      rx="7"
+                      fill={isSelected ? '#172554' : '#0d1525'}
+                      stroke={isSelected ? '#60A5FA' : 'rgba(148, 163, 184, 0.2)'}
+                      strokeWidth={isSelected ? 1.5 : 1}
                     />
-                    <circle cx="-10" cy="0" r="4" fill="#3B82F6" />
-                    <text x="-20" y="4" textAnchor="end" className="fill-slate-100 text-[10.5px] font-mono">
+                    <circle cx="-11" cy="0" r="3.5" fill="#60A5FA" />
+                    <text x="-21" y="3.5" textAnchor="end" className="fill-slate-100 text-[10.5px] font-mono">
                       {n.ip}
                     </text>
                   </g>
@@ -212,17 +212,17 @@ export function TopologyGraphPanel({ sensorId, refreshSignal, onInspectIp }: Top
                       y="-13"
                       width="195"
                       height="26"
-                      rx="6"
-                      fill={isSelected ? '#064E3B' : '#0D1526'}
-                      stroke={isSelected ? '#34D399' : '#1E293B'}
-                      strokeWidth={isSelected ? 1.6 : 1}
+                      rx="7"
+                      fill={isSelected ? '#064E3B' : '#0d1525'}
+                      stroke={isSelected ? '#34D399' : 'rgba(148, 163, 184, 0.2)'}
+                      strokeWidth={isSelected ? 1.5 : 1}
                     />
-                    <circle cx="10" cy="0" r="4" fill="#22C55E" />
-                    <text x="20" y="3.5" textAnchor="start" className="fill-slate-100 text-[10.5px] font-mono">
+                    <circle cx="11" cy="0" r="3.5" fill="#34D399" />
+                    <text x="21" y="3.5" textAnchor="start" className="fill-slate-100 text-[10.5px] font-mono">
                       {n.ip}
                     </text>
                     {meta && (
-                      <text x="188" y="3.5" textAnchor="end" className="fill-slate-400 text-[9px] font-mono">
+                      <text x="187" y="3.5" textAnchor="end" className="fill-slate-400 text-[9px] font-mono">
                         {meta}
                       </text>
                     )}
@@ -235,7 +235,7 @@ export function TopologyGraphPanel({ sensorId, refreshSignal, onInspectIp }: Top
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
             <span>{t('topoClickHint')}</span>
             {activeEdge && (
-              <span className="font-mono text-cyan-300" dir="ltr">
+              <span className="font-mono text-sky-300" dir="ltr">
                 {`${activeEdge.source} → ${activeEdge.target} · ${activeEdge.packetCount} pkts · ${formatBytes(activeEdge.byteCount)} · ${activeEdge.protocols.join(', ')}`}
               </span>
             )}

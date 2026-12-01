@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import {
+  Area,
+  AreaChart,
   CartesianGrid,
-  Line,
-  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -36,20 +36,26 @@ export function RealtimeLast60mChart({ data }: { data: MinuteVolumePoint[] }) {
   return (
     <div className="w-full h-56" dir="ltr" data-testid="overview-recharts-60m">
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={data} margin={{ top: 10, right: 14, left: -12, bottom: 4 }}>
-          <CartesianGrid stroke="#1E293B" strokeDasharray="3 3" vertical={false} />
+        <AreaChart data={data} margin={{ top: 10, right: 14, left: -12, bottom: 4 }}>
+          <defs>
+            <linearGradient id="psRealtime60mGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#38BDF8" stopOpacity={0.28} />
+              <stop offset="100%" stopColor="#38BDF8" stopOpacity={0.0} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid stroke="rgba(148, 163, 184, 0.1)" strokeDasharray="3 3" vertical={false} />
           <XAxis
             dataKey="label"
-            stroke="#64748B"
-            tick={{ fill: '#64748B', fontSize: 10, fontFamily: 'var(--font-mono)' }}
+            stroke="#94A3B8"
+            tick={{ fill: '#94A3B8', fontSize: 10, fontFamily: 'var(--font-mono)' }}
             tickLine={false}
-            axisLine={{ stroke: '#1E293B' }}
+            axisLine={{ stroke: 'rgba(148, 163, 184, 0.14)' }}
             minTickGap={26}
           />
           <YAxis
             allowDecimals={false}
-            stroke="#64748B"
-            tick={{ fill: '#64748B', fontSize: 10, fontFamily: 'var(--font-mono)' }}
+            stroke="#94A3B8"
+            tick={{ fill: '#94A3B8', fontSize: 10, fontFamily: 'var(--font-mono)' }}
             tickLine={false}
             axisLine={false}
             width={42}
@@ -59,26 +65,27 @@ export function RealtimeLast60mChart({ data }: { data: MinuteVolumePoint[] }) {
               if (!active || !payload || payload.length === 0) return null;
               const point = payload[0].payload as MinuteVolumePoint;
               return (
-                <div className="rounded-lg bg-[#0A101E] border border-slate-700/90 px-3 py-2 text-[11px] shadow-xl font-mono">
+                <div className="rounded-lg bg-[#090e19]/95 backdrop-blur-md border border-slate-700/80 px-3 py-2 text-[11px] shadow-2xl font-mono">
                   <p className="text-slate-400">{point.label} UTC</p>
-                  <p className="text-blue-400 font-semibold mt-0.5">
+                  <p className="text-sky-300 font-semibold mt-0.5 tabular-nums">
                     {point.packets.toLocaleString()} {t('commonPacketsUnit')}
                   </p>
-                  <p className="text-emerald-400">{formatBytes(point.bytes)}</p>
+                  <p className="text-emerald-400 tabular-nums">{formatBytes(point.bytes)}</p>
                 </div>
               );
             }}
           />
-          <Line
+          <Area
             type="monotone"
             dataKey="packets"
             stroke="#38BDF8"
             strokeWidth={2}
+            fill="url(#psRealtime60mGrad)"
             dot={false}
-            activeDot={{ r: 4, fill: '#22C55E', stroke: '#070B14', strokeWidth: 1.5 }}
+            activeDot={{ r: 4, fill: '#38BDF8', stroke: '#060911', strokeWidth: 2 }}
             isAnimationActive={false}
           />
-        </LineChart>
+        </AreaChart>
       </ResponsiveContainer>
     </div>
   );
@@ -119,7 +126,7 @@ export function TrafficVolumeChart({ data }: { data: TimelinePoint[] }) {
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-52" role="img" aria-label={t('chartTrafficVolume')}>
         <defs>
           <linearGradient id="psAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.32" />
+            <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.34" />
             <stop offset="100%" stopColor="#3B82F6" stopOpacity="0.01" />
           </linearGradient>
         </defs>
@@ -128,18 +135,18 @@ export function TrafficVolumeChart({ data }: { data: TimelinePoint[] }) {
           const val = Math.round(maxPackets * frac);
           return (
             <g key={frac}>
-              <line x1={padLeft} y1={y} x2={width - padRight} y2={y} stroke="#1E293B" strokeDasharray="3 3" />
-              <text x={padLeft - 6} y={y + 3} textAnchor="end" className="fill-slate-500 text-[10px] font-mono tabular-nums">
+              <line x1={padLeft} y1={y} x2={width - padRight} y2={y} stroke="rgba(148, 163, 184, 0.12)" strokeDasharray="3 3" />
+              <text x={padLeft - 6} y={y + 3} textAnchor="end" className="fill-slate-400 text-[10px] font-mono tabular-nums">
                 {val}
               </text>
             </g>
           );
         })}
         <path d={areaPath} fill="url(#psAreaGrad)" />
-        <path d={linePath} fill="none" stroke="#3B82F6" strokeWidth="2" strokeLinejoin="round" />
+        <path d={linePath} fill="none" stroke="#60A5FA" strokeWidth="2" strokeLinejoin="round" />
         {points.map((p) => (
           <g key={p.bucket}>
-            <circle cx={p.x} cy={p.y} r="3.5" fill="#22C55E" stroke="#070B14" strokeWidth="1.5">
+            <circle cx={p.x} cy={p.y} r="3.5" fill="#34D399" stroke="#060911" strokeWidth="1.5">
               <title>{`${p.bucket.slice(11, 16)} UTC · ${p.packets} ${t('commonPacketsUnit')}`}</title>
             </circle>
           </g>
@@ -152,7 +159,7 @@ export function TrafficVolumeChart({ data }: { data: TimelinePoint[] }) {
               x={p.x}
               y={height - 8}
               textAnchor="middle"
-              className="fill-slate-500 text-[10px] font-mono tabular-nums"
+              className="fill-slate-400 text-[10px] font-mono tabular-nums"
             >
               {p.bucket.slice(11, 16)}
             </text>
@@ -185,22 +192,25 @@ export function HorizontalDistributionList({
 
   const total = Math.max(1, items.reduce((sum, i) => sum + i.count, 0));
   const maxVal = Math.max(1, ...items.map((i) => i.count));
-  const barColor = accent === 'green' ? 'bg-emerald-500/80' : 'bg-blue-500/85';
+  const barColor =
+    accent === 'green'
+      ? 'bg-gradient-to-r from-emerald-600 to-teal-400'
+      : 'bg-gradient-to-r from-blue-600 to-sky-400';
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       {items.map((item) => {
         const pct = ((item.count / total) * 100).toFixed(1);
         const widthPct = Math.max(3, (item.count / maxVal) * 100);
         return (
-          <div key={item.name} className="space-y-1">
+          <div key={item.name} className="space-y-1.5">
             <div className="flex items-center justify-between text-xs gap-2">
-              <span className="text-slate-200 font-medium truncate max-w-[60%]" dir="ltr">
+              <span className="text-slate-200 font-medium truncate min-w-0 flex-1" dir="ltr">
                 {onItemClick ? (
                   <button
                     type="button"
                     onClick={() => onItemClick(item.name)}
-                    className="text-blue-300 hover:text-blue-200 hover:underline font-medium truncate text-start rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                    className="text-sky-300 hover:text-sky-200 hover:underline font-mono font-medium truncate text-start rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 cursor-pointer"
                   >
                     {item.name}
                   </button>
@@ -209,12 +219,12 @@ export function HorizontalDistributionList({
                 )}
                 {item.secondary && <span className="text-slate-500 font-normal ms-1.5">· {item.secondary}</span>}
               </span>
-              <span className="font-mono tabular-nums text-slate-400 shrink-0" dir="ltr">
+              <span className="font-mono tabular-nums text-slate-300 shrink-0 text-[11px]" dir="ltr">
                 {item.count.toLocaleString()} <span className="text-slate-500">({pct}%)</span>
               </span>
             </div>
-            <div className="h-1.5 w-full bg-[#070B14] rounded-full overflow-hidden">
-              <div className={`h-full rounded-full ${barColor}`} style={{ width: `${widthPct}%` }} />
+            <div className="h-2 w-full bg-[#060911] border border-white/[0.04] rounded-full overflow-hidden">
+              <div className={`h-full rounded-full transition-all duration-300 ${barColor}`} style={{ width: `${widthPct}%` }} />
             </div>
           </div>
         );
@@ -292,13 +302,13 @@ export function RtpJitterChart({
     <section className="ps-panel p-5 space-y-4">
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h3 className="ps-section-title">
               {t('protoJitterTitle')}
             </h3>
             {activeStream && (
               <span className={`text-xs font-semibold ${statusColor(activeStream.status)}`}>
-                {statusText(activeStream.status)}
+                · {statusText(activeStream.status)}
               </span>
             )}
           </div>
@@ -331,7 +341,7 @@ export function RtpJitterChart({
       </div>
 
       {/* Key Jitter Telemetry Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 border-y border-slate-800/70 py-3">
+      <div className="ps-metric-strip grid-cols-2 lg:grid-cols-4">
         <div>
           <p className="text-[11px] text-slate-400">{t('protoJitterStreams')}</p>
           <p className="font-mono tabular-nums text-lg font-semibold text-white mt-0.5" dir="ltr">
@@ -384,7 +394,7 @@ export function RtpJitterChart({
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
             <div className="flex flex-wrap items-center gap-4">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-0.5 bg-blue-400 inline-block" />
+                <span className="w-3 h-0.5 bg-sky-400 inline-block" />
                 {t('protoJitterLegendSmoothed')}
               </span>
               <span className="inline-flex items-center gap-1.5">
@@ -432,14 +442,14 @@ export function RtpJitterChart({
                       y1={y}
                       x2={width - padRight}
                       y2={y}
-                      stroke="#1E293B"
+                      stroke="rgba(148, 163, 184, 0.12)"
                       strokeDasharray="3 3"
                     />
                     <text
                       x={padLeft - 8}
                       y={y + 3}
                       textAnchor="end"
-                      className="fill-slate-500 text-[10px] font-mono tabular-nums"
+                      className="fill-slate-400 text-[10px] font-mono tabular-nums"
                     >
                       {`${val}ms`}
                     </text>
@@ -517,7 +527,7 @@ export function RtpJitterChart({
                       cy={p.yInstant}
                       r={isHovered ? 5 : 3.5}
                       fill={ptColor}
-                      stroke="#070B14"
+                      stroke="#060911"
                       strokeWidth="1.2"
                       className="cursor-pointer"
                       onMouseEnter={() => setHoveredIdx(idx)}
@@ -543,7 +553,7 @@ export function RtpJitterChart({
                     x={p.x}
                     y={height - 8}
                     textAnchor="middle"
-                    className="fill-slate-500 text-[10px] font-mono tabular-nums"
+                    className="fill-slate-400 text-[10px] font-mono tabular-nums"
                   >
                     {p.observedAt.slice(11, 23)}
                   </text>
@@ -555,4 +565,3 @@ export function RtpJitterChart({
     </section>
   );
 }
-

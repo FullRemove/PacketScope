@@ -329,7 +329,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
       </div>
 
       {isPreviewProxy && (
-        <div className="p-4 rounded-xl bg-amber-950/30 border border-amber-500/40 text-xs text-amber-100 space-y-1.5">
+        <div className="p-4 rounded-xl bg-amber-950/25 border border-amber-500/35 text-xs text-amber-100 space-y-1.5">
           <p className="font-semibold text-amber-300">
             {t('sensorsPreviewNoticeTitle')}
           </p>
@@ -385,7 +385,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
 
       {/* One-time Token Issuance Panel */}
       {issuedToken && (
-        <div className="p-5 rounded-xl bg-[#0A1628] border border-blue-500/40 space-y-3">
+        <div className="ps-panel p-5 border-blue-500/35 bg-[linear-gradient(to_bottom,rgba(37,99,235,0.08),transparent_40%)] space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="ps-section-title">
@@ -496,7 +496,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
               <th className="py-2.5 ps-3 font-medium text-end">{t('sensorsColActions')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--ps-border-subtle)]">
             {sensors.length === 0 ? (
               <tr><td colSpan={9} className="py-8 text-center text-slate-500">{t('sensorsNoneTable')}</td></tr>
             ) : (
@@ -749,10 +749,10 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
               <option value="queue">PacketScope queue.jsonl</option>
             </select>
             <label
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[2.25rem] px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 importing || !importSensorId
-                  ? 'bg-slate-800 border-slate-700 text-slate-400 cursor-not-allowed'
-                  : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-500 text-white'
+                  ? 'bg-[var(--ps-bg-canvas)] border-[var(--ps-border-subtle)] text-slate-500 cursor-not-allowed'
+                  : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400/40 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
               }`}
             >
               <Upload className="w-3.5 h-3.5" />
@@ -909,7 +909,7 @@ export function NetworkInventoryView({
                 <th className="py-2.5 ps-3 font-medium text-start">{t('invColTopology')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60">
+            <tbody className="divide-y divide-[var(--ps-border-subtle)]">
               {networks.map((n) => (
                 <tr key={n.id} className="ps-tr">
                   <td className="py-2.5 pe-3 text-slate-200 font-medium">{n.name}</td>
@@ -932,7 +932,7 @@ export function NetworkInventoryView({
                 <th className="py-2.5 ps-3 font-medium text-start">{t('invColState')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60">
+            <tbody className="divide-y divide-[var(--ps-border-subtle)]">
               {interfaces.length === 0 ? (
                 <tr><td colSpan={4} className="py-6 text-center text-slate-500">{t('invNoInterfaces')}</td></tr>
               ) : (
@@ -963,7 +963,7 @@ export function NetworkInventoryView({
               <th className="py-2.5 ps-3 font-medium text-start">{t('trafficLastSeen')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--ps-border-subtle)]">
             {hosts.length === 0 ? (
               <tr><td colSpan={4} className="py-6 text-center text-slate-500">{t('invNoHosts')}</td></tr>
             ) : (

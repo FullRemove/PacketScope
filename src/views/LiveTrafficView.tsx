@@ -152,10 +152,11 @@ export function LiveTrafficView({
       </div>
 
       {tab === 'packets' && (
-        <div className="ps-panel p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+        <div className="ps-panel p-4 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
           <div className="xl:col-span-2 relative">
             <label htmlFor="traffic-search" className="sr-only">{t('trafficSearchPlaceholder')}</label>
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute start-3 top-2.5 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               id="traffic-search"
               type="text"
@@ -252,7 +253,8 @@ export function LiveTrafficView({
             />
           </div>
 
-          <div className="sm:col-span-2 lg:col-span-4 xl:col-span-7 flex flex-wrap items-center gap-3 pt-1">
+          </div>
+          <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-[var(--ps-border-subtle)]">
             <div className="flex items-center gap-2 text-xs text-slate-400">
               <label htmlFor="traffic-start">{t('commonFrom')}</label>
               <input
@@ -295,7 +297,7 @@ export function LiveTrafficView({
                   setEndDate('');
                   setPage(1);
                 }}
-                className="text-xs font-medium text-blue-400 hover:text-blue-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                className="text-xs font-medium text-sky-400 hover:text-sky-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 cursor-pointer"
               >
                 {t('trafficClearFilters')}
               </button>
@@ -311,35 +313,35 @@ export function LiveTrafficView({
               <table className="w-full text-start text-xs border-collapse">
                 <thead>
                   <tr className="ps-table-head">
-                    <th className="py-2.5 ps-3.5 pe-2.5 font-medium text-start">
+                    <th className="py-2.5 ps-3 pe-2 font-medium text-start">
                       <button type="button" onClick={() => handleSort('observedAt')} className="inline-flex items-center gap-1 hover:text-white rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                         {t('colTimestamp')} <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="py-2.5 px-2.5 font-medium text-start">{t('colSensor')}</th>
-                    <th className="py-2.5 px-2.5 font-medium text-start">{t('colSource')}</th>
-                    <th className="py-2.5 px-2.5 font-medium text-start">{t('colDestination')}</th>
-                    <th className="py-2.5 px-2 font-medium text-start">{t('colTransport')}</th>
-                    <th className="py-2.5 px-2.5 font-medium text-start">
+                    <th className="py-2.5 px-2 font-medium text-start">{t('colSensor')}</th>
+                    <th className="py-2.5 px-2 font-medium text-start">{t('colSource')}</th>
+                    <th className="py-2.5 px-2 font-medium text-start">{t('colDestination')}</th>
+                    <th className="py-2.5 px-1.5 font-medium text-start">{t('colTransport')}</th>
+                    <th className="py-2.5 px-2 font-medium text-start">
                       <button type="button" onClick={() => handleSort('protocol')} className="inline-flex items-center gap-1 hover:text-white rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                         {t('colProtocol')} <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="py-2.5 px-2.5 font-medium text-start">
+                    <th className="py-2.5 px-2 font-medium text-start">
                       <button type="button" onClick={() => handleSort('appLabel')} className="inline-flex items-center gap-1 hover:text-white rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                         {t('colApplication')} <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="py-2.5 px-2.5 font-medium text-start">{t('colHostnameSni')}</th>
-                    <th className="py-2.5 px-2.5 font-medium text-end">
+                    <th className="py-2.5 px-2 font-medium text-start">{t('colHostnameSni')}</th>
+                    <th className="py-2.5 px-2 font-medium text-end">
                       <button type="button" onClick={() => handleSort('packetLength')} className="inline-flex items-center gap-1 hover:text-white ms-auto rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                         {t('colSize')} <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="py-2.5 ps-2.5 pe-3.5 font-medium text-start">{t('colConfidence')}</th>
+                    <th className="py-2.5 ps-2 pe-3 font-medium text-start">{t('colConfidence')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60">
+                <tbody className="divide-y divide-[var(--ps-border-subtle)]">
                   {loading && items.length === 0 ? (
                     <tr>
                       <td colSpan={10} className="py-10 text-center text-slate-400">{t('trafficLoading')}</td>
@@ -353,11 +355,11 @@ export function LiveTrafficView({
                   ) : (
                     items.map((row) => (
                       <tr key={row.id} className="ps-tr">
-                        <td className="py-2.5 ps-3.5 pe-2.5 font-mono tabular-nums text-slate-400 whitespace-nowrap" dir="ltr">
+                        <td className="py-2.5 ps-3 pe-2 font-mono tabular-nums text-slate-400 whitespace-nowrap" dir="ltr">
                           {formatTimestamp(row.observedAt)}
                         </td>
-                        <td className="py-2.5 px-2.5 text-slate-300 whitespace-nowrap">{row.sensorName}</td>
-                        <td className="py-2.5 px-2.5 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
+                        <td className="py-2.5 px-2 text-slate-300 max-w-[125px] truncate" title={row.sensorName}>{row.sensorName}</td>
+                        <td className="py-2.5 px-2 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
                           {onInspectIp ? (
                             <button
                               type="button"
@@ -371,7 +373,7 @@ export function LiveTrafficView({
                           )}
                           {row.srcPort ? `:${row.srcPort}` : ''}
                         </td>
-                        <td className="py-2.5 px-2.5 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
+                        <td className="py-2.5 px-2 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
                           {onInspectIp ? (
                             <button
                               type="button"
@@ -385,10 +387,10 @@ export function LiveTrafficView({
                           )}
                           {row.dstPort ? `:${row.dstPort}` : ''}
                         </td>
-                        <td className="py-2.5 px-2 font-mono text-slate-400" dir="ltr">{row.transport}</td>
-                        <td className="py-2.5 px-2.5 font-mono font-medium text-blue-400" dir="ltr">{row.protocol}</td>
-                        <td className="py-2.5 px-2.5 text-slate-200 max-w-[140px] truncate" title={row.appLabel}>{row.appLabel}</td>
-                        <td className="py-2.5 px-2.5 font-mono text-slate-400 max-w-[175px]" dir="ltr" title={row.hostname || ''}>
+                        <td className="py-2.5 px-1.5 font-mono text-slate-400 whitespace-nowrap" dir="ltr">{row.transport}</td>
+                        <td className="py-2.5 px-2 font-mono font-medium text-blue-400 whitespace-nowrap" dir="ltr">{row.protocol}</td>
+                        <td className="py-2.5 px-2 text-slate-200 max-w-[120px] truncate" title={row.appLabel}>{row.appLabel}</td>
+                        <td className="py-2.5 px-2 font-mono text-slate-400 max-w-[155px]" dir="ltr" title={row.hostname || ''}>
                           <div className="truncate">{row.hostname || '—'}</div>
                           {(row.tlsAlpn || row.tlsJa4 || row.tlsJa3) && (
                             <div className="text-[10px] text-cyan-400/90 truncate">
@@ -396,10 +398,10 @@ export function LiveTrafficView({
                             </div>
                           )}
                         </td>
-                        <td className="py-2.5 px-2.5 font-mono tabular-nums text-slate-300 text-end whitespace-nowrap" dir="ltr">
+                        <td className="py-2.5 px-2 font-mono tabular-nums text-slate-300 text-end whitespace-nowrap" dir="ltr">
                           {row.packetLength} B
                         </td>
-                        <td className="py-2.5 ps-2.5 pe-3.5 font-mono text-xs whitespace-nowrap" dir="ltr">
+                        <td className="py-2.5 ps-2 pe-3 font-mono text-[11px] whitespace-nowrap" dir="ltr">
                           <span
                             className={
                               row.confidence === 'HIGH'
@@ -421,7 +423,7 @@ export function LiveTrafficView({
               </table>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-[var(--ps-border-subtle)] text-xs text-slate-400 bg-[#090F1D]/60">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-[var(--ps-border-subtle)] text-xs text-slate-400 bg-[#090e1a]/75">
               <span className="font-mono tabular-nums">
                 {t('trafficPagination', { total: total.toLocaleString(), page, totalPages })}
               </span>
@@ -460,7 +462,7 @@ export function LiveTrafficView({
                   <th className="py-3 px-4 font-medium text-end">{t('trafficBytesCol')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-[var(--ps-border-subtle)]">
                 {flows.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-10 text-center text-slate-500">{t('trafficNoFlows')}</td>

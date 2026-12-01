@@ -133,7 +133,7 @@ export function VoipMosTrendChart({
       </div>
 
       {/* Session Degradation Pattern & MOS Extremes */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 border-y border-slate-800/70 py-3">
+      <div className="ps-metric-strip grid-cols-2 lg:grid-cols-4">
         <div>
           <p className="text-[11px] text-slate-400">{t('protoMosTrendPatternLabel')}</p>
           <p className={`text-sm font-semibold mt-1 ${patternColor(activeStream?.mosPattern)}`}>
@@ -241,14 +241,14 @@ export function VoipMosTrendChart({
                       y1={y}
                       x2={width - padRight}
                       y2={y}
-                      stroke="#1E293B"
+                      stroke="rgba(148, 163, 184, 0.12)"
                       strokeDasharray="3 3"
                     />
                     <text
                       x={padLeft - 8}
                       y={y + 3}
                       textAnchor="end"
-                      className="fill-slate-500 text-[10px] font-mono tabular-nums"
+                      className="fill-slate-400 text-[10px] font-mono tabular-nums"
                     >
                       {tick.toFixed(1)}
                     </text>
@@ -338,7 +338,7 @@ export function VoipMosTrendChart({
                     x={p.x}
                     y={height - 8}
                     textAnchor="middle"
-                    className="fill-slate-500 text-[10px] font-mono tabular-nums"
+                    className="fill-slate-400 text-[10px] font-mono tabular-nums"
                   >
                     {p.observedAt.slice(11, 23)}
                   </text>

@@ -187,7 +187,7 @@ export function AlertsView({ refreshSignal }: { refreshSignal: number }) {
               <th className="py-2.5 ps-3 font-medium text-end">{t('sensorsColActions')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--ps-border-subtle)]">
             {alerts.length === 0 ? (
               <tr><td colSpan={5} className="py-8 text-center text-slate-500">{t('alertsNone')}</td></tr>
             ) : (
@@ -466,7 +466,7 @@ export function AlertsView({ refreshSignal }: { refreshSignal: number }) {
           </button>
         </div>
 
-        <div className="pt-3 border-t border-[var(--ps-border-subtle)] divide-y divide-slate-800/60">
+        <div className="pt-3 border-t border-[var(--ps-border-subtle)] divide-y divide-[var(--ps-border-subtle)]">
           {rules.map((r) => (
             <div key={r.id} className="py-2 flex items-center justify-between text-xs gap-2">
               <div>
@@ -590,7 +590,7 @@ export function AlertsView({ refreshSignal }: { refreshSignal: number }) {
                 <th className="py-2 ps-3 font-medium text-end">{t('sensorsColActions')}</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60">
+            <tbody className="divide-y divide-[var(--ps-border-subtle)]">
               {channels.length === 0 ? (
                 <tr><td colSpan={6} className="py-6 text-center text-slate-500">{t('alertsNoChannels')}</td></tr>
               ) : (
@@ -657,7 +657,7 @@ export function AlertsView({ refreshSignal }: { refreshSignal: number }) {
                     <th className="py-1.5 ps-2 font-medium text-start">HTTP / Info</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60 font-mono" dir="ltr">
+                <tbody className="divide-y divide-[var(--ps-border-subtle)] font-mono" dir="ltr">
                   {deliveries.slice(0, 10).map((d) => (
                     <tr key={d.id} className="ps-tr">
                       <td className="py-1.5 pe-2 text-slate-400 whitespace-nowrap">{formatTimestamp(d.deliveredAt)}</td>
@@ -721,7 +721,7 @@ export function AnalyticsView({ refreshSignal }: { refreshSignal: number }) {
           </span>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 border-y border-slate-800/70 py-3">
+        <div className="ps-metric-strip grid-cols-2 lg:grid-cols-4">
           <div>
             <p className="text-[11px] text-slate-400">{t('alertsCondPortScan')}</p>
             <p className="font-mono tabular-nums text-lg font-semibold text-red-400 mt-0.5" dir="ltr">
@@ -997,7 +997,7 @@ export function ReportsView({ refreshSignal }: { refreshSignal: number }) {
                 <button
                   type="button"
                   onClick={() => exportCsv(r)}
-                  className="ps-btn-ghost"
+                  className="ps-btn-secondary"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>CSV</span>
@@ -1005,7 +1005,7 @@ export function ReportsView({ refreshSignal }: { refreshSignal: number }) {
                 <button
                   type="button"
                   onClick={() => exportPdf(r)}
-                  className="ps-btn-primary px-3 py-1.5"
+                  className="ps-btn-primary"
                 >
                   <FileText className="w-3.5 h-3.5" />
                   <span>PDF</span>
@@ -1307,7 +1307,7 @@ export function AdministrationView({ orgId }: { orgId: string }) {
               <th className="py-2.5 ps-3 font-medium text-start">{t('adminColJoined')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--ps-border-subtle)]">
             {members.map((m) => (
               <tr key={m.userId} className="ps-tr">
                 <td className="py-2.5 pe-3 text-slate-200 font-medium">{m.displayName}</td>
@@ -1331,7 +1331,7 @@ export function AdministrationView({ orgId }: { orgId: string }) {
               <th className="py-2.5 ps-3 font-medium text-start">{t('adminColResource')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--ps-border-subtle)]">
             {auditLogs.length === 0 ? (
               <tr><td colSpan={4} className="py-6 text-center text-slate-500">{t('adminNoAudit')}</td></tr>
             ) : (

@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Network,
+  Plus,
   Radio,
   Search,
   Settings,
@@ -78,6 +79,15 @@ const NAV_GROUPS: Array<{
 ];
 
 const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
+
+function getUserInitials(displayName?: string | null, email?: string | null): string {
+  const src = (displayName || email || 'OP').trim();
+  const parts = src.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return src.slice(0, 2).toUpperCase();
+}
 
 export default function App() {
   const { t } = useI18n();
@@ -261,22 +271,37 @@ export default function App() {
   const activeOrg = orgs.find((o) => o.id === activeOrgId);
   const currentNavItem = NAV_ITEMS.find((n) => n.id === activeNav);
   const currentTitle = currentNavItem ? t(currentNavItem.labelKey) : t('navOverview');
+  const initials = getUserInitials(user.displayName, user.email);
 
   return (
     <div className="min-h-screen bg-[var(--ps-bg-canvas)] text-slate-100 flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-[260px] lg:flex-col lg:fixed lg:inset-y-0 lg:start-0 bg-[var(--ps-bg-rail)] border-e border-[var(--ps-border-subtle)]">
-        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-[var(--ps-border-subtle)]">
-          <div className="w-7 h-7 rounded-md bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400">
+        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-[var(--ps-border-subtle)] shrink-0">
+          <div className="w-7 h-7 rounded-lg bg-blue-500/15 border border-blue-400/35 flex items-center justify-center text-blue-400 shadow-[inset_0_1px_0_rgba(147,197,253,0.16)]">
             <ShieldCheck className="w-4 h-4" />
           </div>
-          <span className="font-display text-base font-semibold tracking-tight text-white whitespace-nowrap">PacketScope</span>
+          <span className="font-display text-[15px] font-semibold tracking-tight text-white whitespace-nowrap">
+            PacketScope
+          </span>
         </div>
 
-        <div className="p-4 border-b border-[var(--ps-border-subtle)]">
-          <label htmlFor="org-switcher" className="block text-[11px] font-medium text-slate-400 mb-1.5">
-            {t('orgWorkspace')}
-          </label>
+        <div className="p-3.5 border-b border-[var(--ps-border-subtle)] shrink-0">
+          <div className="flex items-center justify-between mb-1.5">
+            <label htmlFor="org-switcher" className="text-[11px] font-medium text-slate-400">
+              {t('orgWorkspace')}
+            </label>
+            {!creatingOrg && (
+              <button
+                type="button"
+                onClick={() => setCreatingOrg(true)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-400 hover:text-blue-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+              >
+                <Plus className="w-3 h-3" />
+                <span>{t('commonAdd')}</span>
+              </button>
+            )}
+          </div>
           <select
             id="org-switcher"
             value={activeOrgId}
@@ -289,15 +314,7 @@ export default function App() {
               </option>
             ))}
           </select>
-          {!creatingOrg ? (
-            <button
-              type="button"
-              onClick={() => setCreatingOrg(true)}
-              className="mt-2 text-[11px] font-medium text-blue-400 hover:text-blue-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-            >
-              {t('newOrgBtn')}
-            </button>
-          ) : (
+          {creatingOrg && (
             <form onSubmit={handleCreateOrg} className="mt-2 flex gap-1.5">
               <input
                 type="text"
@@ -305,16 +322,27 @@ export default function App() {
                 value={newOrgName}
                 onChange={(e) => setNewOrgName(e.target.value)}
                 placeholder={t('newOrgPlaceholder')}
-                className="ps-input flex-1 min-w-0 px-2 py-1"
+                className="ps-input flex-1 min-w-0 px-2.5 py-1"
               />
-              <button type="submit" className="ps-btn-primary px-2.5 py-1">
+              <button type="submit" className="ps-btn-primary px-2.5 py-1 min-h-0">
                 {t('commonAdd')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatingOrg(false);
+                  setNewOrgName('');
+                }}
+                aria-label={t('commonCancel')}
+                className="ps-btn-icon"
+              >
+                <X className="w-3.5 h-3.5" />
               </button>
             </form>
           )}
         </div>
 
-        <nav className="flex-1 px-3 py-3 space-y-3 overflow-y-auto" aria-label="Primary Navigation">
+        <nav className="flex-1 px-2.5 py-3.5 space-y-4 overflow-y-auto" aria-label="Primary Navigation">
           {NAV_GROUPS.map((group) => (
             <div key={group.groupKey} className="space-y-0.5">
               <p className="px-3 pb-1 text-[11px] font-medium text-slate-500">
@@ -329,12 +357,18 @@ export default function App() {
                     type="button"
                     onClick={() => setActiveNav(item.id)}
                     aria-current={active ? 'page' : undefined}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                    className={`relative w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 cursor-pointer ${
                       active
-                        ? 'bg-blue-600/15 text-blue-300 border border-blue-500/35 shadow-[inset_0_1px_0_rgba(147,197,253,0.08)]'
-                        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/45 border border-transparent'
+                        ? 'bg-blue-500/[0.12] text-blue-100'
+                        : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/45'
                     }`}
                   >
+                    {active && (
+                      <span
+                        className="absolute start-0 top-1.5 bottom-1.5 w-[3px] rounded-e bg-blue-400"
+                        aria-hidden="true"
+                      />
+                    )}
                     <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-400' : 'text-slate-500'}`} />
                     <span className="truncate">{t(item.labelKey)}</span>
                   </button>
@@ -344,10 +378,18 @@ export default function App() {
           ))}
         </nav>
 
-        <div className="p-3.5 border-t border-[var(--ps-border-subtle)] flex items-center justify-between gap-2 text-xs bg-[#080D18]">
-          <div className="min-w-0">
-            <p className="font-medium text-slate-200 truncate">{user.displayName}</p>
-            <p className="text-[11px] text-slate-500 truncate" dir="ltr">{user.email}</p>
+        <div className="p-3.5 border-t border-[var(--ps-border-subtle)] flex items-center justify-between gap-2.5 text-xs bg-[#070b14] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="w-8 h-8 rounded-lg bg-slate-800/80 border border-white/10 flex items-center justify-center font-display text-[11px] font-semibold text-slate-200 shrink-0"
+              aria-hidden="true"
+            >
+              {initials}
+            </div>
+            <div className="min-w-0">
+              <p className="font-medium text-slate-200 truncate">{user.displayName}</p>
+              <p className="text-[11px] text-slate-500 truncate" dir="ltr">{user.email}</p>
+            </div>
           </div>
           <button
             type="button"
@@ -364,11 +406,11 @@ export default function App() {
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-black/70 backdrop-blur-xs" onClick={() => setMobileMenuOpen(false)} />
-          <aside className="relative w-72 max-w-[85vw] bg-[var(--ps-bg-rail)] border-e border-[var(--ps-border-strong)] flex flex-col h-full">
+          <div className="fixed inset-0 bg-black/75 backdrop-blur-xs" onClick={() => setMobileMenuOpen(false)} />
+          <aside className="relative w-72 max-w-[85vw] bg-[var(--ps-bg-rail)] border-e border-[var(--ps-border-strong)] flex flex-col h-full shadow-2xl">
             <div className="h-14 px-4 flex items-center justify-between border-b border-[var(--ps-border-subtle)]">
               <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded-md bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400">
+                <div className="w-7 h-7 rounded-lg bg-blue-500/15 border border-blue-400/35 flex items-center justify-center text-blue-400">
                   <ShieldCheck className="w-3.5 h-3.5" />
                 </div>
                 <span className="font-display font-semibold text-white">PacketScope</span>
@@ -382,7 +424,7 @@ export default function App() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-3 border-b border-[var(--ps-border-subtle)] space-y-2.5">
+            <div className="p-3.5 border-b border-[var(--ps-border-subtle)] space-y-2.5">
               <div>
                 <label htmlFor="mobile-org-switcher" className="block text-[11px] font-medium text-slate-400 mb-1">
                   {t('orgWorkspace')}
@@ -405,7 +447,7 @@ export default function App() {
                 <LanguageSwitcher compact />
               </div>
             </div>
-            <nav className="flex-1 p-3 pb-5 space-y-3 overflow-y-auto" aria-label="Mobile Navigation">
+            <nav className="flex-1 p-3 pb-5 space-y-4 overflow-y-auto" aria-label="Mobile Navigation">
               {NAV_GROUPS.map((group) => (
                 <div key={`m-${group.groupKey}`} className="space-y-0.5">
                   <p className="px-3 pb-1 text-[11px] font-medium text-slate-500">
@@ -423,12 +465,18 @@ export default function App() {
                           setMobileMenuOpen(false);
                         }}
                         aria-current={active ? 'page' : undefined}
-                        className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
+                        className={`relative w-full flex items-center gap-2.5 px-3 min-h-[40px] py-2 text-xs font-medium rounded-lg text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 ${
                           active
-                            ? 'bg-blue-600/15 text-blue-300 border border-blue-500/35'
-                            : 'text-slate-300 hover:bg-slate-800/50 border border-transparent'
+                            ? 'bg-blue-500/[0.12] text-blue-100'
+                            : 'text-slate-300 hover:bg-slate-800/50'
                         }`}
                       >
+                        {active && (
+                          <span
+                            className="absolute start-0 top-1.5 bottom-1.5 w-[3px] rounded-e bg-blue-400"
+                            aria-hidden="true"
+                          />
+                        )}
                         <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-blue-400' : 'text-slate-500'}`} />
                         <span>{t(item.labelKey)}</span>
                       </button>
@@ -437,9 +485,9 @@ export default function App() {
                 </div>
               ))}
             </nav>
-            <div className="p-3.5 border-t border-[var(--ps-border-subtle)] flex items-center justify-between text-xs gap-2 bg-[#080D18]">
+            <div className="p-3.5 border-t border-[var(--ps-border-subtle)] flex items-center justify-between text-xs gap-2 bg-[#070b14]">
               <span className="text-slate-300 truncate" dir="ltr">{user.email}</span>
-              <button type="button" onClick={() => void handleSignOut()} className="text-red-400 hover:text-red-300 font-medium shrink-0">
+              <button type="button" onClick={() => void handleSignOut()} className="text-red-400 hover:text-red-300 font-medium shrink-0 px-2 py-1">
                 {t('signOut')}
               </button>
             </div>
@@ -449,26 +497,26 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex-1 lg:ps-[260px] flex flex-col min-w-0">
-        <header className="h-14 px-4 sm:px-6 border-b border-[var(--ps-border-subtle)] bg-[#0A101E]/90 backdrop-blur-md flex items-center justify-between gap-3 sticky top-0 z-30">
+        <header className="h-14 px-4 sm:px-6 border-b border-[var(--ps-border-subtle)] bg-[#090e19]/85 backdrop-blur-md flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label={t('navOpenMenu')}
-              className="lg:hidden ps-btn-icon shrink-0"
+              className="lg:hidden ps-btn-icon shrink-0 min-w-[38px] min-h-[38px]"
             >
               <Menu className="w-4 h-4" />
             </button>
             <div className="flex items-center gap-2 text-xs text-slate-400 min-w-0">
               <span className="hidden sm:inline text-slate-300 font-medium truncate">{activeOrg?.name}</span>
               <span className="hidden sm:inline text-slate-600" aria-hidden="true">/</span>
-              <span className="text-white font-semibold truncate">{currentTitle}</span>
+              <span className="text-white font-semibold tracking-tight truncate">{currentTitle}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 text-xs shrink-0">
             <LanguageSwitcher compact />
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300 px-2.5 py-1 rounded-md bg-[var(--ps-bg-canvas)] border border-[var(--ps-border-subtle)]">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300 px-2.5 py-1.5 rounded-lg bg-[var(--ps-bg-canvas)] border border-[var(--ps-border-subtle)]">
               <span
                 className={`w-1.5 h-1.5 rounded-xs ${wsConnected ? 'bg-emerald-400' : 'bg-amber-400'}`}
                 aria-hidden="true"

@@ -35,7 +35,7 @@ export function VoipLatencyHeatmap({
       case 'nominal':
         return `bg-emerald-500/25 border-emerald-500/40 text-emerald-200 ${ring}`;
       default:
-        return `bg-[#070B14] border-slate-800/60 text-slate-600 ${ring}`;
+        return `bg-[#060911] border-[var(--ps-border-subtle)] text-slate-600 ${ring}`;
     }
   };
 
@@ -70,14 +70,14 @@ export function VoipLatencyHeatmap({
             {t('protoHeatmapLegendBottleneck')}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-[#070B14] border border-slate-800 inline-block" />
+            <span className="w-3 h-3 rounded-sm bg-[#060911] border border-[var(--ps-border-strong)] inline-block" />
             {t('protoHeatmapLegendNoData')}
           </span>
         </div>
       </div>
 
       {/* Bottleneck Correlation Metrics Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 border-y border-slate-800/70 py-3">
+      <div className="ps-metric-strip grid-cols-2 lg:grid-cols-4">
         <div>
           <p className="text-[11px] text-slate-400">{t('protoHeatmapEndpoints')}</p>
           <p className="font-mono tabular-nums text-lg font-semibold text-white mt-0.5" dir="ltr">

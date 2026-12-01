@@ -172,7 +172,7 @@ export function ProtocolSearchDropdown({
             aria-expanded={isOpen}
             aria-label={t('protoDropdownLabel')}
             data-testid="protocol-search-dropdown-trigger"
-            className={`inline-flex items-center justify-between gap-2.5 min-w-[205px] px-3 py-[7px] text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 ${
+            className={`inline-flex items-center justify-between gap-2.5 min-w-[205px] min-h-[2.25rem] px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 cursor-pointer ${
               selectedProtocol
                 ? 'bg-[var(--ps-accent-soft)] border-[var(--ps-border-accent)] text-blue-200'
                 : 'bg-[var(--ps-bg-canvas)] border-[var(--ps-border-subtle)] text-slate-200 hover:border-[var(--ps-border-strong)]'
@@ -215,7 +215,7 @@ export function ProtocolSearchDropdown({
 
         {isOpen && (
           <div
-            className="absolute start-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-[#0a101e] border border-slate-700/90 shadow-2xl z-40 overflow-hidden"
+            className="absolute start-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl bg-[#090e19]/98 backdrop-blur-md border border-[var(--ps-border-strong)] shadow-2xl z-40 overflow-hidden"
             data-testid="protocol-search-dropdown-panel"
           >
             {/* Search Input */}

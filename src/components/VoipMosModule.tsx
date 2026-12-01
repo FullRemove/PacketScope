@@ -96,7 +96,7 @@ export function VoipMosModule({
       ) : (
         <>
           {/* Active Stream E-Model Telemetry Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 border-y border-slate-800/70 py-3.5">
+          <div className="ps-metric-strip grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1.5">
               <div className="flex items-baseline justify-between gap-2">
                 <p className="text-[11px] text-slate-400">{t('protoMosAvgScore')}</p>
@@ -112,9 +112,9 @@ export function VoipMosModule({
                 </span>
                 <span className="font-mono text-xs text-slate-500">/ 4.50</span>
               </div>
-              <div className="h-1.5 w-full bg-[#070B14] rounded-sm overflow-hidden">
+              <div className="h-2 w-full bg-[#060911] border border-white/[0.04] rounded-full overflow-hidden">
                 <div
-                  className={`h-full transition-all ${barColor(displayRating)}`}
+                  className={`h-full transition-all rounded-full ${barColor(displayRating)}`}
                   style={{ width: `${mosProgressPct}%` }}
                 />
               </div>
@@ -170,7 +170,7 @@ export function VoipMosModule({
                   <th className="py-2 ps-3 font-medium text-end">{t('protoMosScoreCol')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60">
+              <tbody className="divide-y divide-[var(--ps-border-subtle)]">
                 {streams.map((stream) => {
                   const isSelected = stream.streamKey === activeStream.streamKey;
                   return (

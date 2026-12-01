@@ -65,30 +65,32 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
       data-testid="endpoint-drilldown-drawer"
     >
       <div
-        className="fixed inset-0 bg-black/70 backdrop-blur-xs"
+        className="fixed inset-0 bg-black/75 backdrop-blur-xs"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      <aside className="relative w-full max-w-2xl bg-[var(--ps-bg-rail)] border-s border-[var(--ps-border-strong)] h-full flex flex-col shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-[var(--ps-border-subtle)] flex items-center justify-between gap-3 bg-[#080D18]">
+      <aside className="relative w-full max-w-2xl bg-[var(--ps-bg-rail)] border-s border-[var(--ps-border-strong)] h-full flex flex-col shadow-[0_0_60px_rgba(2,6,23,0.85)] overflow-hidden">
+        {/* Sticky Glass Header */}
+        <div className="px-5 py-4 border-b border-[var(--ps-border-subtle)] flex items-center justify-between gap-3 bg-[#080d18]/95 backdrop-blur-md">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <Network className="w-4 h-4 text-blue-400 shrink-0" />
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-blue-500/15 border border-blue-400/30 flex items-center justify-center text-blue-400 shrink-0">
+                <Network className="w-3.5 h-3.5" />
+              </div>
               <h2 className="font-display text-base font-semibold text-white font-mono truncate" dir="ltr">
                 {cleanIp}
               </h2>
               {dossier && (
                 <span className="text-xs font-medium text-slate-400 whitespace-nowrap">
                   ·{' '}
-                  <span className={dossier.isPublic ? 'text-emerald-400' : 'text-blue-300'}>
+                  <span className={dossier.isPublic ? 'text-emerald-400' : 'text-sky-300'}>
                     {dossier.isPublic ? t('ipIntelPublicScope') : t('ipIntelPrivateScope')}
                   </span>
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-slate-400 mt-0.5">{t('drawerSubtitle')}</p>
+            <p className="text-[11px] text-slate-400 mt-1">{t('drawerSubtitle')}</p>
           </div>
 
           <button
@@ -105,14 +107,21 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {loading ? (
-            <div className="ps-empty-well py-16">{t('commonLoading')}</div>
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="ps-skeleton h-20" />
+                ))}
+              </div>
+              <div className="ps-skeleton h-40" />
+            </div>
           ) : error ? (
             <div className="ps-panel p-4 border-red-500/40 text-xs text-red-400">{error}</div>
           ) : dossier ? (
             <>
               {/* Summary KPIs */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="ps-kpi-card p-3">
+                <div className="ps-kpi-card p-3.5">
                   <p className="ps-kpi-label">{t('trafficPacketsCol')}</p>
                   <p className="font-mono tabular-nums text-lg font-semibold text-white mt-1" dir="ltr">
                     {dossier.totals.packets.toLocaleString()}
@@ -121,21 +130,21 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
                     {dossier.totals.outboundPackets} out · {dossier.totals.inboundPackets} in
                   </p>
                 </div>
-                <div className="ps-kpi-card p-3">
+                <div className="ps-kpi-card p-3.5">
                   <p className="ps-kpi-label">{t('trafficBytesCol')}</p>
                   <p className="font-mono tabular-nums text-lg font-semibold text-blue-400 mt-1" dir="ltr">
                     {formatBytes(dossier.totals.bytes)}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">{t('drawerHeaderMetaOnly')}</p>
                 </div>
-                <div className="ps-kpi-card p-3">
+                <div className="ps-kpi-card p-3.5">
                   <p className="ps-kpi-label">{t('invColUniquePeers')}</p>
                   <p className="font-mono tabular-nums text-lg font-semibold text-emerald-400 mt-1" dir="ltr">
                     {dossier.totals.uniquePeers.toLocaleString()}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">{t('drawerDirectPeers')}</p>
                 </div>
-                <div className="ps-kpi-card p-3">
+                <div className="ps-kpi-card p-3.5">
                   <p className="ps-kpi-label">{t('trafficLastSeen')}</p>
                   <p className="font-mono tabular-nums text-xs font-semibold text-slate-200 mt-1.5" dir="ltr">
                     {dossier.totals.lastSeenAt ? formatTimestamp(dossier.totals.lastSeenAt) : t('commonNever')}
@@ -149,8 +158,8 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
               {/* Public IP Intelligence */}
               {dossier.isPublic && (
                 <div className="ps-panel p-4 space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="ps-section-title flex items-center gap-2">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--ps-border-subtle)]">
+                    <h3 className="ps-section-title flex items-center gap-2 text-xs">
                       <Globe className="w-3.5 h-3.5 text-emerald-400" />
                       <span>{t('drawerGeoAsnTitle')}</span>
                     </h3>
@@ -162,7 +171,7 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
                   </div>
 
                   {dossier.intel ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                       <div>
                         <p className="text-[11px] text-slate-400">ASN</p>
                         <p className="font-mono text-slate-200 mt-0.5" dir="ltr">{dossier.intel.asn || '—'}</p>
@@ -206,9 +215,9 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
                   {dossier.topProtocols.length === 0 ? (
                     <p className="text-xs text-slate-500">{t('commonNoData')}</p>
                   ) : (
-                    <div className="divide-y divide-slate-800/60 text-xs">
+                    <div className="divide-y divide-[var(--ps-border-subtle)] text-xs">
                       {dossier.topProtocols.map((p) => (
-                        <div key={p.protocol} className="py-1.5 flex items-center justify-between gap-2">
+                        <div key={p.protocol} className="py-2 flex items-center justify-between gap-2">
                           <span className="font-mono font-medium text-blue-400" dir="ltr">{p.protocol}</span>
                           <span className="font-mono tabular-nums text-slate-300" dir="ltr">
                             {p.packets} · {formatBytes(p.bytes)}
@@ -227,9 +236,9 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
                   {dossier.topApps.length === 0 ? (
                     <p className="text-xs text-slate-500">{t('commonNoData')}</p>
                   ) : (
-                    <div className="divide-y divide-slate-800/60 text-xs">
+                    <div className="divide-y divide-[var(--ps-border-subtle)] text-xs">
                       {dossier.topApps.map((a) => (
-                        <div key={a.appLabel} className="py-1.5 flex items-center justify-between gap-2">
+                        <div key={a.appLabel} className="py-2 flex items-center justify-between gap-2">
                           <span className="text-slate-200 truncate">{a.appLabel}</span>
                           <span className="font-mono tabular-nums text-slate-400 shrink-0" dir="ltr">
                             {a.packets} {t('commonPacketsUnit')}
@@ -258,7 +267,7 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
                           <th className="py-2 ps-2 font-medium text-end">{t('trafficPacketsCol')}</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/60 font-mono" dir="ltr">
+                      <tbody className="divide-y divide-[var(--ps-border-subtle)] font-mono" dir="ltr">
                         {dossier.tlsFingerprints.map((fp, idx) => (
                           <tr key={idx} className="ps-tr">
                             <td className="py-2 pe-2 text-cyan-300 max-w-[190px] truncate" title={fp.ja4 || fp.ja3 || ''}>
@@ -291,7 +300,7 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
                           <th className="py-2 ps-2 font-medium text-end">{t('trafficBytesCol')}</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/60">
+                      <tbody className="divide-y divide-[var(--ps-border-subtle)]">
                         {dossier.peers.map((peer) => {
                           const peerIp = stripCidr(peer.ip);
                           return (
@@ -300,7 +309,7 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
                                 <button
                                   type="button"
                                   onClick={() => onInspectIp(peerIp)}
-                                  className="text-blue-400 hover:text-blue-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
+                                  className="text-sky-400 hover:text-sky-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded cursor-pointer"
                                 >
                                   {peerIp}
                                 </button>
@@ -339,7 +348,7 @@ export function EndpointDrilldownDrawer({ ip, onClose, onInspectIp }: EndpointDr
                           <th className="py-2 ps-2 font-medium text-start">{t('colApplication')}</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/60">
+                      <tbody className="divide-y divide-[var(--ps-border-subtle)]">
                         {dossier.recentPackets.map((ev) => (
                           <tr key={ev.id} className="ps-tr">
                             <td className="py-2 pe-2 font-mono tabular-nums text-slate-400 whitespace-nowrap" dir="ltr">

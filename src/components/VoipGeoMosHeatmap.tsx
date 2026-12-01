@@ -193,7 +193,7 @@ export function VoipGeoMosHeatmap({
       </div>
 
       {/* 4-Metric Telemetry Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 border-y border-slate-800/70 py-3">
+      <div className="ps-metric-strip grid-cols-2 lg:grid-cols-4">
         <div>
           <p className="text-[11px] text-slate-400">{t('protoGeoMosKpiGlobal')}</p>
           <p className="font-mono tabular-nums text-lg font-semibold mt-0.5 flex items-baseline gap-2">
@@ -293,18 +293,18 @@ export function VoipGeoMosHeatmap({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="ps-segmented">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(1, Number((z - 0.3).toFixed(2))))}
-            className="ps-btn-ghost px-2.5 py-1"
+            className="ps-segmented-btn px-2.5 py-1"
           >
             {t('mapZoomOut')}
           </button>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.3).toFixed(2))))}
-            className="ps-btn-ghost px-2.5 py-1"
+            className="ps-segmented-btn px-2.5 py-1"
           >
             {t('mapZoomIn')}
           </button>
@@ -312,7 +312,7 @@ export function VoipGeoMosHeatmap({
             <button
               type="button"
               onClick={() => setZoom(1)}
-              className="ps-btn-ghost px-2.5 py-1"
+              className="ps-segmented-btn px-2.5 py-1 text-blue-300"
             >
               {t('mapReset')}
             </button>
@@ -356,7 +356,7 @@ export function VoipGeoMosHeatmap({
                 </radialGradient>
               </defs>
 
-              <rect width={width} height={height} fill="#070B14" />
+              <rect width={width} height={height} fill="#060911" />
 
               {/* Base Countries Layer */}
               <g>
@@ -364,8 +364,8 @@ export function VoipGeoMosHeatmap({
                   <path
                     key={c.id || i}
                     d={pathGen(c) || ''}
-                    fill="#131E36"
-                    stroke="#1E293B"
+                    fill="#121d33"
+                    stroke="rgba(148, 163, 184, 0.16)"
                     strokeWidth={0.6}
                   />
                 ))}

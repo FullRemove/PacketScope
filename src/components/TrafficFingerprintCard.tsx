@@ -104,7 +104,7 @@ export function TrafficFingerprintCard({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 border-y border-slate-800/70 py-3">
+      <div className="ps-metric-strip grid-cols-2 lg:grid-cols-4">
         <div>
           <p className="text-[11px] text-slate-400">{t('appsFingerprintTotalKpi')}</p>
           <p className="font-mono tabular-nums text-xl font-semibold text-white mt-0.5">
@@ -158,7 +158,7 @@ export function TrafficFingerprintCard({
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60">
+            <tbody className="divide-y divide-[var(--ps-border-subtle)]">
               {filteredFlows.slice(0, 20).map((flow) => (
                 <tr key={flow.flowId} className="ps-tr">
                   <td className="py-2.5 pe-2.5 font-mono tabular-nums text-slate-200 whitespace-nowrap">

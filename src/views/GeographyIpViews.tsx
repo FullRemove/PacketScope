@@ -189,7 +189,7 @@ export function IpIntelligenceView({
       <form onSubmit={handleLookup} className="ps-panel p-4 flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[240px]">
           <label htmlFor="ip-lookup-input" className="sr-only">{t('ipIntelIpCol')}</label>
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute start-3 top-2.5 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             id="ip-lookup-input"
             type="text"
@@ -272,7 +272,7 @@ export function IpIntelligenceView({
               <th className="py-2.5 ps-3 font-medium text-start">{t('stunLastObservedCol')}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="divide-y divide-[var(--ps-border-subtle)]">
             {items.length === 0 ? (
               <tr><td colSpan={8} className="py-8 text-center text-slate-500">{t('ipIntelNoEndpoints')}</td></tr>
             ) : (

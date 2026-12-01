@@ -156,7 +156,7 @@ export function VoipMosAlertConfig({
       {/* Create MOS Threshold Alert Rule Form */}
       <form
         onSubmit={handleCreate}
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end border-y border-slate-800/70 py-4"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end border-y border-[var(--ps-border-subtle)] py-4"
       >
         <div className="lg:col-span-4 space-y-1">
           <label
@@ -275,7 +275,7 @@ export function VoipMosAlertConfig({
           {t('protoMosAlertEmpty')}
         </div>
       ) : (
-        <div className="divide-y divide-slate-800/60">
+        <div className="divide-y divide-[var(--ps-border-subtle)]">
           {rules.map((rule) => {
             const ruleThreshold = Number(rule.threshold);
             const activeBreaches = measurableStreams.filter(
