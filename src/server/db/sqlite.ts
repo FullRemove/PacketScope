@@ -230,6 +230,12 @@ function initializeSchema(db: DatabaseSync) {
       confidence TEXT NOT NULL DEFAULT 'UNCLASSIFIED',
       classification_mode TEXT NOT NULL DEFAULT 'inferred',
       traffic_direction TEXT NOT NULL DEFAULT 'unknown',
+      rtp_seq INTEGER,
+      rtp_ssrc TEXT,
+      rtp_payload_type INTEGER,
+      tls_alpn TEXT,
+      sdp_media TEXT,
+      sip_call_id_hash TEXT,
       created_at TEXT NOT NULL,
       UNIQUE (sensor_id, event_uid)
     );
@@ -316,6 +322,7 @@ function initializeSchema(db: DatabaseSync) {
       org_name TEXT,
       country_code TEXT,
       country_name TEXT,
+      region TEXT,
       city TEXT,
       latitude REAL,
       longitude REAL,
@@ -392,7 +399,104 @@ function initializeSchema(db: DatabaseSync) {
       audit_logs_days INTEGER NOT NULL DEFAULT 365,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS dns_ip_mappings (
+      organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+      sensor_id TEXT NOT NULL REFERENCES sensors(id) ON DELETE CASCADE,
+      ip TEXT NOT NULL,
+      hostname TEXT NOT NULL,
+      observed_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      PRIMARY KEY (organization_id, sensor_id, ip)
+    );
+    CREATE INDEX IF NOT EXISTS idx_dns_ip_lookup ON dns_ip_mappings(organization_id, ip, expires_at DESC);
+
+    CREATE TABLE IF NOT EXISTS alert_channels (
+      id TEXT PRIMARY KEY,
+      organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      channel_type TEXT NOT NULL,
+      endpoint_url TEXT NOT NULL,
+      signing_secret TEXT,
+      min_severity TEXT NOT NULL DEFAULT 'warning',
+      cooldown_minutes INTEGER NOT NULL DEFAULT 15,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      last_dispatched_at TEXT,
+      last_status TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_alert_channels_org ON alert_channels(organization_id, enabled);
+
+    CREATE TABLE IF NOT EXISTS alert_deliveries (
+      id TEXT PRIMARY KEY,
+      organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+      channel_id TEXT NOT NULL REFERENCES alert_channels(id) ON DELETE CASCADE,
+      alert_id TEXT REFERENCES alerts(id) ON DELETE SET NULL,
+      dedup_key TEXT NOT NULL,
+      status TEXT NOT NULL,
+      http_status INTEGER,
+      error_message TEXT,
+      delivered_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_alert_deliveries_lookup ON alert_deliveries(channel_id, dedup_key, delivered_at DESC);
   `);
+
+  // Safe non-destructive column migrations for pre-existing databases
+  const packetCols = new Set(
+    (db.prepare(`PRAGMA table_info(packet_events)`).all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  const packetMigrations: Array<[string, string]> = [
+    ['rtp_seq', 'INTEGER'],
+    ['rtp_ssrc', 'TEXT'],
+    ['rtp_payload_type', 'INTEGER'],
+    ['tls_alpn', 'TEXT'],
+    ['sdp_media', 'TEXT'],
+    ['sip_call_id_hash', 'TEXT'],
+    ['tls_ja3', 'TEXT'],
+    ['tls_ja4', 'TEXT'],
+    ['tls_cipher_suite', 'TEXT'],
+    ['tls_version', 'TEXT'],
+  ];
+  for (const [col, colType] of packetMigrations) {
+    if (!packetCols.has(col)) {
+      db.exec(`ALTER TABLE packet_events ADD COLUMN ${col} ${colType}`);
+    }
+  }
+
+  const sensorCols = new Set(
+    (db.prepare(`PRAGMA table_info(sensors)`).all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  const sensorMigrations: Array<[string, string]> = [
+    ['cpu_pct', 'REAL'],
+    ['mem_mb', 'REAL'],
+    ['ring_buffer_pct', 'REAL'],
+    ['packets_dropped', 'INTEGER NOT NULL DEFAULT 0'],
+    ['clock_offset_ms', 'INTEGER'],
+    ['bpf_filter', "TEXT DEFAULT 'ip or ip6'"],
+    ['bpf_preset_name', "TEXT DEFAULT 'all-metadata'"],
+  ];
+  for (const [col, colType] of sensorMigrations) {
+    if (!sensorCols.has(col)) {
+      db.exec(`ALTER TABLE sensors ADD COLUMN ${col} ${colType}`);
+    }
+  }
+
+  const retentionCols = new Set(
+    (db.prepare(`PRAGMA table_info(retention_policies)`).all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!retentionCols.has('last_pruned_at')) {
+    db.exec(`ALTER TABLE retention_policies ADD COLUMN last_pruned_at TEXT`);
+  }
+  if (!retentionCols.has('last_pruned_rows')) {
+    db.exec(`ALTER TABLE retention_policies ADD COLUMN last_pruned_rows INTEGER DEFAULT 0`);
+  }
+
+  const ipIntelCols = new Set(
+    (db.prepare(`PRAGMA table_info(ip_intelligence)`).all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!ipIntelCols.has('region')) {
+    db.exec(`ALTER TABLE ip_intelligence ADD COLUMN region TEXT`);
+  }
 
   // Seed standard RBAC roles and permissions (never fake traffic/sensors)
   const roles = [

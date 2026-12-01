@@ -1,10 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Download, Search, ArrowUpDown } from 'lucide-react';
 import { apiClient, formatBytes, formatTimestamp, stripCidr } from '../lib/api';
+import { formatFlowSummariesCsv, formatTrafficFeedCsv } from '../intelligence/csvExport';
 import type { SensorRecord, TrafficEventItem } from '../types/packetscope';
 import { useI18n } from '../i18n/I18nContext';
 
-export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
+export function LiveTrafficView({
+  refreshSignal,
+  onInspectIp,
+}: {
+  refreshSignal: number;
+  onInspectIp?: (ip: string) => void;
+}) {
   const { t } = useI18n();
   const [tab, setTab] = useState<'packets' | 'flows'>('packets');
   const [items, setItems] = useState<TrafficEventItem[]>([]);
@@ -85,33 +92,38 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
   };
 
   const handleExportCsv = () => {
-    const params = new URLSearchParams();
-    if (search.trim()) params.set('search', search.trim());
-    if (protocol) params.set('protocol', protocol);
-    if (application.trim()) params.set('application', application.trim());
-    if (sensorId) params.set('sensorId', sensorId);
-    if (srcIp.trim()) params.set('srcIp', srcIp.trim());
-    if (dstIp.trim()) params.set('dstIp', dstIp.trim());
-    void apiClient.downloadBlob(`/api/traffic/export.csv?${params.toString()}`, 'packetscope-traffic.csv');
+    const csvContent =
+      tab === 'packets'
+        ? formatTrafficFeedCsv(items, 25)
+        : formatFlowSummariesCsv(flows, 25);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = tab === 'packets' ? 'packetscope-traffic-feed.csv' : 'packetscope-flow-feed.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="ps-page-header">
         <div>
-          <h2 className="font-display text-xl font-semibold text-white tracking-tight">{t('trafficTitle')}</h2>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <h2 className="ps-page-title">{t('trafficTitle')}</h2>
+          <p className="ps-page-subtitle">
             {t('trafficSubtitle')}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="inline-flex p-1 bg-[#0D1526] border border-slate-800 rounded-lg">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="ps-segmented">
             <button
               type="button"
               onClick={() => setTab('packets')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                tab === 'packets' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+              className={`ps-segmented-btn px-3 py-1.5 ${
+                tab === 'packets' ? 'ps-segmented-btn-solid' : ''
               }`}
             >
               {t('trafficTabPackets')}
@@ -119,8 +131,8 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
             <button
               type="button"
               onClick={() => setTab('flows')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                tab === 'flows' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+              className={`ps-segmented-btn px-3 py-1.5 ${
+                tab === 'flows' ? 'ps-segmented-btn-solid' : ''
               }`}
             >
               {t('trafficTabFlows')}
@@ -130,19 +142,20 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#0D1526] hover:bg-slate-800 border border-slate-800 text-slate-200 whitespace-nowrap shrink-0"
+            data-testid="live-traffic-export-csv-btn"
+            className="ps-btn-secondary"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>{t('trafficExportCsv')}</span>
+            <span>{t('trafficExportFeedCsv')}</span>
           </button>
         </div>
       </div>
 
       {tab === 'packets' && (
-        <div className="p-4 rounded-xl bg-[#0D1526] border border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+        <div className="ps-panel p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
           <div className="xl:col-span-2 relative">
             <label htmlFor="traffic-search" className="sr-only">{t('trafficSearchPlaceholder')}</label>
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute start-3 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute start-3 top-2.5 pointer-events-none" />
             <input
               id="traffic-search"
               type="text"
@@ -152,7 +165,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                 setPage(1);
               }}
               placeholder={t('trafficSearchPlaceholder')}
-              className="w-full ps-8 pe-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+              className="ps-input w-full ps-8 pe-3 py-2"
             />
           </div>
 
@@ -165,7 +178,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                 setProtocol(e.target.value);
                 setPage(1);
               }}
-              className="w-full px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-blue-500"
+              className="ps-select w-full px-3 py-2"
             >
               <option value="">{t('trafficAllProtocols')}</option>
               {['TCP', 'UDP', 'DNS', 'TLS', 'QUIC', 'HTTP', 'STUN', 'TURN', 'DTLS', 'mDNS', 'SSDP', 'DHCP', 'ICMP'].map((p) => (
@@ -183,7 +196,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                 setSensorId(e.target.value);
                 setPage(1);
               }}
-              className="w-full px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-blue-500"
+              className="ps-select w-full px-3 py-2"
             >
               <option value="">{t('commonAllSensors')}</option>
               {sensors.map((s) => (
@@ -204,7 +217,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                 setPage(1);
               }}
               placeholder={t('trafficSrcPlaceholder')}
-              className="w-full px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+              className="ps-input w-full px-3 py-2 font-mono"
             />
           </div>
 
@@ -220,7 +233,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                 setPage(1);
               }}
               placeholder={t('trafficDstPlaceholder')}
-              className="w-full px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+              className="ps-input w-full px-3 py-2 font-mono"
             />
           </div>
 
@@ -235,7 +248,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                 setPage(1);
               }}
               placeholder={t('trafficAppPlaceholder')}
-              className="w-full px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+              className="ps-input w-full px-3 py-2"
             />
           </div>
 
@@ -251,7 +264,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                   setStartDate(e.target.value);
                   setPage(1);
                 }}
-                className="px-2.5 py-1.5 bg-[#070B14] border border-slate-800 rounded-md text-slate-200 text-xs"
+                className="ps-input px-2.5 py-1.5 font-mono"
               />
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-400">
@@ -265,7 +278,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                   setEndDate(e.target.value);
                   setPage(1);
                 }}
-                className="px-2.5 py-1.5 bg-[#070B14] border border-slate-800 rounded-md text-slate-200 text-xs"
+                className="ps-input px-2.5 py-1.5 font-mono"
               />
             </div>
             {(search || protocol || application || sensorId || srcIp || dstIp || startDate || endDate) && (
@@ -282,7 +295,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                   setEndDate('');
                   setPage(1);
                 }}
-                className="text-xs text-blue-400 hover:text-blue-300"
+                className="text-xs font-medium text-blue-400 hover:text-blue-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
               >
                 {t('trafficClearFilters')}
               </button>
@@ -291,39 +304,39 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
         </div>
       )}
 
-      <div className="rounded-xl bg-[#0D1526] border border-slate-800/80 overflow-hidden">
+      <div className="ps-panel overflow-hidden">
         {tab === 'packets' ? (
           <>
             <div className="overflow-x-auto">
               <table className="w-full text-start text-xs border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-800 bg-[#0A101E] text-slate-400">
-                    <th className="py-3 px-4 font-medium text-start">
-                      <button type="button" onClick={() => handleSort('observedAt')} className="inline-flex items-center gap-1 hover:text-white">
+                  <tr className="ps-table-head">
+                    <th className="py-2.5 ps-3.5 pe-2.5 font-medium text-start">
+                      <button type="button" onClick={() => handleSort('observedAt')} className="inline-flex items-center gap-1 hover:text-white rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                         {t('colTimestamp')} <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="py-3 px-3 font-medium text-start">{t('colSensor')}</th>
-                    <th className="py-3 px-3 font-medium text-start">{t('colSource')}</th>
-                    <th className="py-3 px-3 font-medium text-start">{t('colDestination')}</th>
-                    <th className="py-3 px-3 font-medium text-start">{t('colTransport')}</th>
-                    <th className="py-3 px-3 font-medium text-start">
-                      <button type="button" onClick={() => handleSort('protocol')} className="inline-flex items-center gap-1 hover:text-white">
+                    <th className="py-2.5 px-2.5 font-medium text-start">{t('colSensor')}</th>
+                    <th className="py-2.5 px-2.5 font-medium text-start">{t('colSource')}</th>
+                    <th className="py-2.5 px-2.5 font-medium text-start">{t('colDestination')}</th>
+                    <th className="py-2.5 px-2 font-medium text-start">{t('colTransport')}</th>
+                    <th className="py-2.5 px-2.5 font-medium text-start">
+                      <button type="button" onClick={() => handleSort('protocol')} className="inline-flex items-center gap-1 hover:text-white rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                         {t('colProtocol')} <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="py-3 px-3 font-medium text-start">
-                      <button type="button" onClick={() => handleSort('appLabel')} className="inline-flex items-center gap-1 hover:text-white">
+                    <th className="py-2.5 px-2.5 font-medium text-start">
+                      <button type="button" onClick={() => handleSort('appLabel')} className="inline-flex items-center gap-1 hover:text-white rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                         {t('colApplication')} <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="py-3 px-3 font-medium text-start">{t('colHostnameSni')}</th>
-                    <th className="py-3 px-3 font-medium text-end">
-                      <button type="button" onClick={() => handleSort('packetLength')} className="inline-flex items-center gap-1 hover:text-white ms-auto">
+                    <th className="py-2.5 px-2.5 font-medium text-start">{t('colHostnameSni')}</th>
+                    <th className="py-2.5 px-2.5 font-medium text-end">
+                      <button type="button" onClick={() => handleSort('packetLength')} className="inline-flex items-center gap-1 hover:text-white ms-auto rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                         {t('colSize')} <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="py-3 px-4 font-medium text-start">{t('colConfidence')}</th>
+                    <th className="py-2.5 ps-2.5 pe-3.5 font-medium text-start">{t('colConfidence')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
@@ -339,27 +352,54 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                     </tr>
                   ) : (
                     items.map((row) => (
-                      <tr key={row.id} className="hover:bg-slate-800/30">
-                        <td className="py-2.5 px-4 font-mono tabular-nums text-slate-400 whitespace-nowrap" dir="ltr">
+                      <tr key={row.id} className="ps-tr">
+                        <td className="py-2.5 ps-3.5 pe-2.5 font-mono tabular-nums text-slate-400 whitespace-nowrap" dir="ltr">
                           {formatTimestamp(row.observedAt)}
                         </td>
-                        <td className="py-2.5 px-3 text-slate-300 whitespace-nowrap">{row.sensorName}</td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
-                          {stripCidr(row.srcIp)}
+                        <td className="py-2.5 px-2.5 text-slate-300 whitespace-nowrap">{row.sensorName}</td>
+                        <td className="py-2.5 px-2.5 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
+                          {onInspectIp ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspectIp(stripCidr(row.srcIp))}
+                              className="text-blue-300 hover:text-blue-200 hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                            >
+                              {stripCidr(row.srcIp)}
+                            </button>
+                          ) : (
+                            stripCidr(row.srcIp)
+                          )}
                           {row.srcPort ? `:${row.srcPort}` : ''}
                         </td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
-                          {stripCidr(row.dstIp)}
+                        <td className="py-2.5 px-2.5 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
+                          {onInspectIp ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspectIp(stripCidr(row.dstIp))}
+                              className="text-emerald-300 hover:text-emerald-200 hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                            >
+                              {stripCidr(row.dstIp)}
+                            </button>
+                          ) : (
+                            stripCidr(row.dstIp)
+                          )}
                           {row.dstPort ? `:${row.dstPort}` : ''}
                         </td>
-                        <td className="py-2.5 px-3 font-mono text-slate-400" dir="ltr">{row.transport}</td>
-                        <td className="py-2.5 px-3 font-mono text-blue-400" dir="ltr">{row.protocol}</td>
-                        <td className="py-2.5 px-3 text-slate-200 whitespace-nowrap">{row.appLabel}</td>
-                        <td className="py-2.5 px-3 font-mono text-slate-400 max-w-[200px] truncate" dir="ltr">{row.hostname || '—'}</td>
-                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-300 text-end whitespace-nowrap" dir="ltr">
+                        <td className="py-2.5 px-2 font-mono text-slate-400" dir="ltr">{row.transport}</td>
+                        <td className="py-2.5 px-2.5 font-mono font-medium text-blue-400" dir="ltr">{row.protocol}</td>
+                        <td className="py-2.5 px-2.5 text-slate-200 max-w-[140px] truncate" title={row.appLabel}>{row.appLabel}</td>
+                        <td className="py-2.5 px-2.5 font-mono text-slate-400 max-w-[175px]" dir="ltr" title={row.hostname || ''}>
+                          <div className="truncate">{row.hostname || '—'}</div>
+                          {(row.tlsAlpn || row.tlsJa4 || row.tlsJa3) && (
+                            <div className="text-[10px] text-cyan-400/90 truncate">
+                              {[row.tlsAlpn, row.tlsJa4 || row.tlsJa3].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2.5 font-mono tabular-nums text-slate-300 text-end whitespace-nowrap" dir="ltr">
                           {row.packetLength} B
                         </td>
-                        <td className="py-2.5 px-4 font-mono text-xs whitespace-nowrap" dir="ltr">
+                        <td className="py-2.5 ps-2.5 pe-3.5 font-mono text-xs whitespace-nowrap" dir="ltr">
                           <span
                             className={
                               row.confidence === 'HIGH'
@@ -381,7 +421,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
               </table>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-800/80 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-[var(--ps-border-subtle)] text-xs text-slate-400 bg-[#090F1D]/60">
               <span className="font-mono tabular-nums">
                 {t('trafficPagination', { total: total.toLocaleString(), page, totalPages })}
               </span>
@@ -390,7 +430,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                   type="button"
                   disabled={page <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="px-3 py-1.5 rounded-md bg-[#070B14] border border-slate-800 text-slate-300 disabled:opacity-40"
+                  className="ps-btn-ghost"
                 >
                   {t('commonPrevious')}
                 </button>
@@ -398,7 +438,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                   type="button"
                   disabled={page >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="px-3 py-1.5 rounded-md bg-[#070B14] border border-slate-800 text-slate-300 disabled:opacity-40"
+                  className="ps-btn-ghost"
                 >
                   {t('commonNext')}
                 </button>
@@ -409,7 +449,7 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
           <div className="overflow-x-auto">
             <table className="w-full text-start text-xs border-collapse">
               <thead>
-                <tr className="border-b border-slate-800 bg-[#0A101E] text-slate-400">
+                <tr className="ps-table-head">
                   <th className="py-3 px-4 font-medium text-start">{t('trafficLastSeen')}</th>
                   <th className="py-3 px-3 font-medium text-start">{t('colSensor')}</th>
                   <th className="py-3 px-3 font-medium text-start">{t('colSource')}</th>
@@ -427,18 +467,40 @@ export function LiveTrafficView({ refreshSignal }: { refreshSignal: number }) {
                   </tr>
                 ) : (
                   flows.map((f) => (
-                    <tr key={f.id} className="hover:bg-slate-800/30">
+                    <tr key={f.id} className="ps-tr">
                       <td className="py-2.5 px-4 font-mono tabular-nums text-slate-400 whitespace-nowrap" dir="ltr">
                         {formatTimestamp(f.lastSeenAt)}
                       </td>
                       <td className="py-2.5 px-3 text-slate-300">{f.sensorName}</td>
                       <td className="py-2.5 px-3 font-mono tabular-nums text-slate-200" dir="ltr">
-                        {stripCidr(f.srcIp)}:{f.srcPort ?? 0}
+                        {onInspectIp ? (
+                          <button
+                            type="button"
+                            onClick={() => onInspectIp(stripCidr(f.srcIp))}
+                            className="text-blue-300 hover:text-blue-200 hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                          >
+                            {stripCidr(f.srcIp)}
+                          </button>
+                        ) : (
+                          stripCidr(f.srcIp)
+                        )}
+                        :{f.srcPort ?? 0}
                       </td>
                       <td className="py-2.5 px-3 font-mono tabular-nums text-slate-200" dir="ltr">
-                        {stripCidr(f.dstIp)}:{f.dstPort ?? 0}
+                        {onInspectIp ? (
+                          <button
+                            type="button"
+                            onClick={() => onInspectIp(stripCidr(f.dstIp))}
+                            className="text-emerald-300 hover:text-emerald-200 hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                          >
+                            {stripCidr(f.dstIp)}
+                          </button>
+                        ) : (
+                          stripCidr(f.dstIp)
+                        )}
+                        :{f.dstPort ?? 0}
                       </td>
-                      <td className="py-2.5 px-3 font-mono text-blue-400" dir="ltr">{f.protocol}</td>
+                      <td className="py-2.5 px-3 font-mono font-medium text-blue-400" dir="ltr">{f.protocol}</td>
                       <td className="py-2.5 px-3 text-slate-200">
                         {f.appLabel} <span className="text-slate-500" dir="ltr">· {f.confidence}</span>
                       </td>

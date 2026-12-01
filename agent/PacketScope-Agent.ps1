@@ -25,7 +25,7 @@ param(
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$AgentVersion = "1.4.0"
+$AgentVersion = "1.6.0"
 
 # Ensure state & queue directory exists
 if (-not (Test-Path -Path $StateDir)) {
@@ -148,6 +148,40 @@ function Parse-TSharkMetadataLine {
     $Len = 0
     if ($Map["frame.len"] -match '^\d+$') { $Len = [int]$Map["frame.len"] }
 
+    $ProtoUpper = if ($Map["_ws.col.Protocol"]) { $Map["_ws.col.Protocol"].ToUpper() } else { "" }
+    $SipMethod = if ($Map["sip.Method"] -and $Map["sip.Method"] -match '^[A-Za-z]+$') { $Map["sip.Method"].ToUpper() } else { $null }
+    $SipStatus = if ($Map["sip.Status-Code"] -and $Map["sip.Status-Code"] -match '^\d{3}$') { $Map["sip.Status-Code"] } else { $null }
+    $RtpSeq = if ($Map["rtp.seq"] -and $Map["rtp.seq"] -match '^\d+$') { [int]$Map["rtp.seq"] } else { $null }
+    $RtpPt = if ($Map["rtp.p_type"] -and $Map["rtp.p_type"] -match '^\d+$') { [int]$Map["rtp.p_type"] } else { $null }
+    $RtpSsrc = if ($Map["rtp.ssrc"]) { $Map["rtp.ssrc"].Trim() } else { $null }
+    $RtpDetected = [bool](($RtpSsrc) -or ($null -ne $RtpSeq) -or ($ProtoUpper -match '^(RTP|SRTP|RTCP)$'))
+    $DtlsHandshake = [bool](($Map["dtls.handshake.type"]) -or ($ProtoUpper -match '^DTLS'))
+
+    $DnsAnswersList = @()
+    if ($Map["dns.a"]) {
+        foreach ($A in ($Map["dns.a"] -split ',')) {
+            $TrimA = $A.Trim()
+            if ($TrimA) { $DnsAnswersList += $TrimA }
+        }
+    }
+    if ($Map["dns.aaaa"]) {
+        foreach ($A6 in ($Map["dns.aaaa"] -split ',')) {
+            $TrimA6 = $A6.Trim()
+            if ($TrimA6) { $DnsAnswersList += $TrimA6 }
+        }
+    }
+
+    $SipCallIdHash = $null
+    if ($Map["sip.Call-ID"]) {
+        try {
+            $Sha = [System.Security.Cryptography.SHA256]::Create()
+            $Bytes = [System.Text.Encoding]::UTF8.GetBytes($Map["sip.Call-ID"])
+            $Hash = $Sha.ComputeHash($Bytes)
+            $SipCallIdHash = ([BitConverter]::ToString($Hash) -replace '-', '').ToLower().Substring(0, 16)
+            $Sha.Dispose()
+        } catch { }
+    }
+
     $Payload = @{
         eventUid          = [Guid]::NewGuid().ToString("N")
         observedAt        = $ObservedAt
@@ -159,12 +193,23 @@ function Parse-TSharkMetadataLine {
         dissectorProtocol = $Map["_ws.col.Protocol"]
         packetLength      = $Len
         dnsQuery          = if ($Map["dns.qry.name"]) { $Map["dns.qry.name"] } else { $null }
+        dnsAnswers        = if ($DnsAnswersList.Count -gt 0) { @($DnsAnswersList | Select-Object -First 16) } else { $null }
         tlsSni            = if ($Map["tls.handshake.extensions_server_name"]) { $Map["tls.handshake.extensions_server_name"] } else { $null }
+        tlsAlpn           = if ($Map["tls.handshake.extensions_alpn_str"]) { $Map["tls.handshake.extensions_alpn_str"] } else { $null }
         httpHost          = if ($Map["http.host"]) { $Map["http.host"] } else { $null }
         stunType          = if ($Map["stun.type"]) { $Map["stun.type"] } else { $null }
         stunClass         = if ($Map["stun.type.class"]) { $Map["stun.type.class"] } else { $null }
         stunMethod        = if ($Map["stun.type.method"]) { $Map["stun.type.method"] } else { $null }
         stunAttributes    = if ($Map["stun.attribute"]) { $Map["stun.attribute"] } else { $null }
+        sipMethod         = $SipMethod
+        sipStatusCode     = $SipStatus
+        sdpMedia          = if ($Map["sdp.media.media"]) { $Map["sdp.media.media"] } else { $null }
+        sipCallIdHash     = $SipCallIdHash
+        dtlsHandshake     = $DtlsHandshake
+        rtpDetected       = $RtpDetected
+        rtpSeq            = $RtpSeq
+        rtpSsrc           = $RtpSsrc
+        rtpPayloadType    = $RtpPt
     }
     return $Payload
 }
@@ -255,12 +300,23 @@ $DesiredFields = @(
     "frame.len",
     "_ws.col.Protocol",
     "dns.qry.name",
+    "dns.a",
+    "dns.aaaa",
     "tls.handshake.extensions_server_name",
+    "tls.handshake.extensions_alpn_str",
     "http.host",
     "stun.type",
     "stun.type.class",
     "stun.type.method",
     "stun.attribute",
+    "sip.Method",
+    "sip.Status-Code",
+    "sip.Call-ID",
+    "sdp.media.media",
+    "rtp.ssrc",
+    "rtp.seq",
+    "rtp.p_type",
+    "dtls.handshake.type",
     "icmp.type",
     "icmpv6.type"
 )

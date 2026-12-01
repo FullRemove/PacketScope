@@ -70,7 +70,7 @@ export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
     <div
       role="group"
       aria-label={t('languageLabel')}
-      className="inline-flex items-center p-0.5 bg-[#070B14] border border-slate-800 rounded-lg shrink-0"
+      className="ps-segmented shrink-0"
       dir="ltr"
     >
       {LANGUAGE_OPTIONS.map((opt) => {
@@ -81,11 +81,9 @@ export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
             type="button"
             onClick={() => setLang(opt.code)}
             aria-pressed={active}
-            className={`${
+            className={`ps-segmented-btn ${
               compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
-            } font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              active ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
-            }`}
+            } ${active ? 'ps-segmented-btn-solid' : ''}`}
           >
             {opt.label}
           </button>

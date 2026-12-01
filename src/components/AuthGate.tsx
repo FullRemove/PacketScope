@@ -66,13 +66,14 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
       const idToken = await cred.user.getIdToken();
       apiClient.setCredentials(idToken, null);
       const synced = await apiClient.request<{
+        token?: string;
         user: AuthUser;
         organizations: OrganizationSummary[];
       }>('/api/auth/firebase-sync', {
         method: 'POST',
         body: JSON.stringify({ organizationName: organizationName.trim() || undefined }),
       });
-      onAuthenticated(idToken, synced.user, synced.organizations);
+      onAuthenticated(synced.token || idToken, synced.user, synced.organizations);
     } catch (err: any) {
       setError(err.message || 'Google sign-in failed');
     } finally {
@@ -81,9 +82,9 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#070B14] text-slate-100 flex items-center justify-center p-6">
-      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 border border-slate-800/80 bg-[#0D1526] rounded-xl overflow-hidden">
-        <div className="lg:col-span-5 p-8 border-b lg:border-b-0 lg:border-e border-slate-800/80 flex flex-col justify-between bg-[#0A101E]">
+    <div className="min-h-screen bg-[var(--ps-bg-canvas)] text-slate-100 flex items-center justify-center p-4 sm:p-6 bg-[radial-gradient(ellipse_at_top,rgba(37,99,235,0.12),transparent_58%)]">
+      <div className="ps-panel w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 overflow-hidden shadow-2xl">
+        <div className="lg:col-span-5 p-7 sm:p-8 border-b lg:border-b-0 lg:border-e border-[var(--ps-border-subtle)] flex flex-col justify-between bg-[var(--ps-bg-rail)]">
           <div>
             <div className="flex items-center gap-2.5 mb-8">
               <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400">
@@ -99,35 +100,35 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
               {t('authHeroDesc')}
             </p>
 
-            <div className="space-y-3 text-xs text-slate-300 border-t border-slate-800/80 pt-5">
+            <div className="space-y-3.5 text-xs text-slate-300 border-t border-[var(--ps-border-subtle)] pt-5">
               <div>
                 <p className="font-medium text-slate-200">{t('authZeroPayloadTitle')}</p>
-                <p className="text-slate-400 mt-0.5">{t('authZeroPayloadDesc')}</p>
+                <p className="text-slate-400 mt-0.5 leading-relaxed">{t('authZeroPayloadDesc')}</p>
               </div>
               <div>
                 <p className="font-medium text-slate-200">{t('authTenantTitle')}</p>
-                <p className="text-slate-400 mt-0.5">{t('authTenantDesc')}</p>
+                <p className="text-slate-400 mt-0.5 leading-relaxed">{t('authTenantDesc')}</p>
               </div>
             </div>
           </div>
 
-          <p className="text-xs text-slate-500 mt-8">{t('authFooterNote')}</p>
+          <p className="text-[11px] text-slate-500 mt-8">{t('authFooterNote')}</p>
         </div>
 
-        <div className="lg:col-span-7 p-8">
-          <div className="flex items-center justify-end mb-4">
+        <div className="lg:col-span-7 p-7 sm:p-8">
+          <div className="flex items-center justify-end mb-5">
             <LanguageSwitcher compact />
           </div>
           <div className="mb-6">
-            <div className="inline-flex p-1 bg-[#070B14] border border-slate-800 rounded-lg">
+            <div className="ps-segmented">
               <button
                 type="button"
                 onClick={() => {
                   setMode('login');
                   setError(null);
                 }}
-                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  mode === 'login' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                className={`ps-segmented-btn px-3.5 py-1.5 ${
+                  mode === 'login' ? 'ps-segmented-btn-solid' : ''
                 }`}
               >
                 {t('authSignInTab')}
@@ -138,8 +139,8 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                   setMode('register');
                   setError(null);
                 }}
-                className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  mode === 'register' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                className={`ps-segmented-btn px-3.5 py-1.5 ${
+                  mode === 'register' ? 'ps-segmented-btn-solid' : ''
                 }`}
               >
                 {t('authRegisterTab')}
@@ -148,7 +149,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
           </div>
 
           {error && (
-            <div role="alert" className="mb-4 p-3 rounded-lg bg-red-950/50 border border-red-800/60 text-xs text-red-200">
+            <div role="alert" className="mb-4 p-3 rounded-lg bg-red-950/50 border border-red-700/60 text-xs text-red-200">
               {error}
             </div>
           )}
@@ -167,7 +168,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="Alex Rivera"
-                    className="w-full px-3 py-2 text-sm bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                    className="ps-input w-full px-3 py-2 text-sm"
                   />
                 </div>
                 <div>
@@ -181,7 +182,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                     value={organizationName}
                     onChange={(e) => setOrganizationName(e.target.value)}
                     placeholder="Northstar NetOps"
-                    className="w-full px-3 py-2 text-sm bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                    className="ps-input w-full px-3 py-2 text-sm"
                   />
                 </div>
               </div>
@@ -199,7 +200,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="operator@company.com"
-                className="w-full px-3 py-2 text-sm bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                className="ps-input w-full px-3 py-2 text-sm"
               />
             </div>
 
@@ -216,7 +217,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={t('authPasswordPlaceholder')}
-                className="w-full px-3 py-2 text-sm bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                className="ps-input w-full px-3 py-2 text-sm"
               />
             </div>
 
@@ -225,15 +226,15 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                 type="checkbox"
                 checked={authorizedConfirm}
                 onChange={(e) => setAuthorizedConfirm(e.target.checked)}
-                className="mt-0.5 rounded border-slate-700 bg-[#070B14] text-blue-600 focus:ring-blue-500"
+                className="mt-0.5 rounded border-slate-700 bg-[var(--ps-bg-canvas)] text-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500"
               />
-              <span>{t('authConfirmCompliance')}</span>
+              <span className="leading-relaxed">{t('authConfirmCompliance')}</span>
             </label>
 
             <button
               type="submit"
               disabled={loading}
-              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white transition-colors"
+              className="ps-btn-primary w-full py-2.5 px-4 text-sm"
             >
               <Lock className="w-4 h-4" />
               <span>{loading ? t('authSubmitting') : mode === 'login' ? t('authSubmitLogin') : t('authSubmitRegister')}</span>
@@ -242,16 +243,16 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
           </form>
 
           <div className="relative my-5 flex items-center">
-            <div className="flex-grow border-t border-slate-800" />
+            <div className="flex-grow border-t border-[var(--ps-border-subtle)]" />
             <span className="px-3 text-xs text-slate-500">{t('authOr')}</span>
-            <div className="flex-grow border-t border-slate-800" />
+            <div className="flex-grow border-t border-[var(--ps-border-subtle)]" />
           </div>
 
           <button
             type="button"
             disabled={loading}
             onClick={handleGoogleSignIn}
-            className="w-full py-2.5 px-4 text-sm font-medium rounded-lg bg-[#111C33] hover:bg-slate-800 border border-slate-700/80 text-slate-100 transition-colors"
+            className="ps-btn-secondary w-full py-2.5 px-4 text-sm"
           >
             {t('authGoogleSso')}
           </button>

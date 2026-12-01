@@ -15,9 +15,25 @@ import {
   type AuthRequest,
 } from './auth.ts';
 import { ipIntelDbAdapter, processIngestBatch } from './ingestion.ts';
-import { getGeoIpRateLimitStatus, resolvePublicIpIntelligence } from '../intelligence/ipIntel.ts';
+import { getGeoIpRateLimitStatus, resolvePublicIpIntelligence, type IpIntelRecord } from '../intelligence/ipIntel.ts';
 import { isPrivateOrReservedIp, normalizeIp, stripCidrSuffix } from '../intelligence/ipUtils.ts';
+import { getApplicationCategory, getCommunicationRole } from '../intelligence/applicationEngine.ts';
+import { classifyProtocolRole } from '../intelligence/protocolEngine.ts';
+import { analyzeRtpJitter } from '../intelligence/rtpJitter.ts';
+import { buildVoipLatencyHeatmap } from '../intelligence/voipLatencyHeatmap.ts';
+import { buildTrafficFingerprints } from '../intelligence/trafficFingerprint.ts';
+import { buildCallDetailRecords } from '../intelligence/callDetailRecords.ts';
+import { buildVoipGeoMosHeatmap } from '../intelligence/voipGeoMosHeatmap.ts';
+import { buildLast60MinutesVolumeSeries } from '../intelligence/trafficTimeline.ts';
 import { broadcastToOrganization } from './ws.ts';
+import { evaluateAndPersistMosAlertsForOrg } from './mosAlerts.ts';
+import { evaluateAndPersistVoipPolicyAlertsForOrg } from './voipAlerts.ts';
+import { buildMetadataAnomalyReportForOrg, evaluateAndPersistAnomalyAlertsForOrg } from './anomalyAlerts.ts';
+import { dispatchAlertsForOrg, executeRetentionPruneForOrg, validateWebhookUrl } from './alertDispatcher.ts';
+import { aggregateTlsFingerprints } from '../intelligence/tlsFingerprint.ts';
+import { detectAndParseCaptureFile } from '../intelligence/headerImport.ts';
+import { buildTopologyGraph } from '../intelligence/topologyGraph.ts';
+import { BPF_CAPTURE_PRESETS, getBpfPresetById, validateBpfFilter } from '../intelligence/bpfPresets.ts';
 import { getOpenApiSpec } from './openapi.ts';
 
 function writeAuditLog(
@@ -243,7 +259,8 @@ export function createApiRouter() {
       orgs = [{ id: created.id, name: created.name, slug: created.slug, role: 'owner' }];
     }
 
-    res.json({ user, organizations: orgs });
+    const token = signSessionToken({ userId: user.id, email: user.email, displayName: user.displayName });
+    res.json({ token, user, organizations: orgs });
   });
 
   router.get('/auth/me', requireUserAuth, (req: AuthRequest, res) => {
@@ -290,6 +307,11 @@ export function createApiRouter() {
     recordsSubmitted: z.number().int().min(0).optional(),
     recordsAccepted: z.number().int().min(0).optional(),
     recordsRejected: z.number().int().min(0).optional(),
+    cpuPct: z.number().min(0).max(100).optional(),
+    memMb: z.number().min(0).max(1048576).optional(),
+    ringBufferPct: z.number().min(0).max(100).optional(),
+    packetsDropped: z.number().int().min(0).optional(),
+    agentTimestamp: z.string().max(64).optional(),
     lastError: z.string().max(500).nullable().optional(),
     interfaces: z
       .array(
@@ -313,7 +335,16 @@ export function createApiRouter() {
     const sensor = req.sensor!;
     const data = parsed.data;
     const db = getDb();
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+
+    let clockOffsetMs: number | null = null;
+    if (data.agentTimestamp) {
+      const parsedAgentTs = Date.parse(data.agentTimestamp);
+      if (Number.isFinite(parsedAgentTs)) {
+        clockOffsetMs = Math.round(nowMs - parsedAgentTs);
+      }
+    }
 
     let nextStatus = sensor.status === 'paused' ? 'paused' : 'online';
     if (sensor.status !== 'paused' && data.lastError) {
@@ -333,6 +364,11 @@ export function createApiRouter() {
         records_parsed = COALESCE(?, records_parsed),
         records_queued = COALESCE(?, records_queued),
         records_submitted = COALESCE(?, records_submitted),
+        cpu_pct = COALESCE(?, cpu_pct),
+        mem_mb = COALESCE(?, mem_mb),
+        ring_buffer_pct = COALESCE(?, ring_buffer_pct),
+        packets_dropped = COALESCE(?, packets_dropped),
+        clock_offset_ms = COALESCE(?, clock_offset_ms),
         last_error = ?,
         status = ?,
         last_heartbeat_at = ?,
@@ -348,6 +384,11 @@ export function createApiRouter() {
       data.recordsParsed ?? null,
       data.recordsQueued ?? null,
       data.recordsSubmitted ?? null,
+      data.cpuPct ?? null,
+      data.memMb ?? null,
+      data.ringBufferPct ?? null,
+      data.packetsDropped ?? null,
+      clockOffsetMs,
       data.lastError ?? null,
       nextStatus,
       now,
@@ -383,23 +424,29 @@ export function createApiRouter() {
     }
 
     if (data.lastError && data.captureRunning === false) {
+      const alertId = newId('alrt');
+      const title = `Capture failure on ${sensor.name}`;
       db.prepare(
         `INSERT INTO alerts (id, organization_id, rule_id, sensor_id, severity, title, description, status, triggered_at)
          VALUES (?, ?, NULL, ?, 'critical', ?, ?, 'open', ?)`
-      ).run(
-        newId('alrt'),
-        sensor.organizationId,
-        sensor.id,
-        `Capture failure on ${sensor.name}`,
-        data.lastError,
-        now
-      );
+      ).run(alertId, sensor.organizationId, sensor.id, title, data.lastError, now);
+      void dispatchAlertsForOrg(sensor.organizationId, [
+        { id: alertId, ruleId: null, severity: 'critical', title, description: data.lastError, triggeredAt: now },
+      ]);
     }
+
+    const sensorCfg = db
+      .prepare(`SELECT bpf_filter as bpfFilter, bpf_preset_name as bpfPresetName FROM sensors WHERE id = ?`)
+      .get(sensor.id) as { bpfFilter?: string | null; bpfPresetName?: string | null } | undefined;
 
     broadcastToOrganization(sensor.organizationId, 'sensor:heartbeat', {
       sensorId: sensor.id,
       status: nextStatus,
       lastHeartbeatAt: now,
+      cpuPct: data.cpuPct ?? null,
+      ringBufferPct: data.ringBufferPct ?? null,
+      packetsDropped: data.packetsDropped ?? null,
+      clockOffsetMs,
     });
 
     res.json({
@@ -408,6 +455,9 @@ export function createApiRouter() {
       status: nextStatus,
       serverTime: now,
       maxBatchSize: 500,
+      bpfFilter: sensorCfg?.bpfFilter || 'ip or ip6',
+      bpfPresetName: sensorCfg?.bpfPresetName || 'all-metadata',
+      clockOffsetMs,
     });
   });
 
@@ -422,14 +472,27 @@ export function createApiRouter() {
     dissectorProtocol: z.string().max(40).nullable().optional(),
     packetLength: z.number().int().min(0).max(65535),
     dnsQuery: z.string().max(255).nullable().optional(),
+    dnsAnswers: z.array(z.string().max(64)).max(16).nullable().optional(),
     tlsSni: z.string().max(255).nullable().optional(),
+    tlsAlpn: z.string().max(32).nullable().optional(),
+    tlsJa3: z.string().max(64).nullable().optional(),
+    tlsJa4: z.string().max(64).nullable().optional(),
+    tlsCipherSuite: z.string().max(64).nullable().optional(),
+    tlsVersion: z.string().max(24).nullable().optional(),
     httpHost: z.string().max(255).nullable().optional(),
     stunType: z.string().max(32).nullable().optional(),
     stunClass: z.string().max(40).nullable().optional(),
     stunMethod: z.string().max(40).nullable().optional(),
     stunAttributes: z.string().max(256).nullable().optional(),
+    sipMethod: z.string().max(32).nullable().optional(),
+    sipStatusCode: z.string().max(16).nullable().optional(),
+    sdpMedia: z.string().max(64).nullable().optional(),
+    sipCallIdHash: z.string().max(64).nullable().optional(),
     dtlsHandshake: z.boolean().optional(),
     rtpDetected: z.boolean().optional(),
+    rtpSeq: z.number().int().min(0).max(65535).nullable().optional(),
+    rtpSsrc: z.string().max(24).nullable().optional(),
+    rtpPayloadType: z.number().int().min(0).max(127).nullable().optional(),
   });
 
   const ingestSchema = z.object({
@@ -480,6 +543,14 @@ export function createApiRouter() {
     if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Installer script not found' });
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="Install-PacketScopeAgent.ps1"');
+    res.sendFile(filePath);
+  });
+
+  router.get('/agent/download/linux-script', (_req, res) => {
+    const filePath = path.resolve(process.cwd(), 'agent', 'PacketScope-Linux-Agent.sh');
+    if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'Linux agent script not found' });
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="PacketScope-Linux-Agent.sh"');
     res.sendFile(filePath);
   });
 
@@ -560,6 +631,7 @@ export function createApiRouter() {
       )
       .all(orgId, since24h);
 
+    const since60m = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     const volumeTimeline = db
       .prepare(
         `SELECT substr(observed_at, 1, 13) || ':00:00Z' as bucket, COUNT(*) as packets, SUM(packet_length) as bytes
@@ -569,6 +641,18 @@ export function createApiRouter() {
          ORDER BY bucket ASC`
       )
       .all(orgId, since24h);
+
+    const rawLast60m = db
+      .prepare(
+        `SELECT substr(observed_at, 1, 16) as minuteBucket, COUNT(*) as packets, COALESCE(SUM(packet_length), 0) as bytes
+         FROM packet_events
+         WHERE organization_id = ? AND observed_at >= ?
+         GROUP BY minuteBucket
+         ORDER BY minuteBucket ASC`
+      )
+      .all(orgId, since60m) as Array<{ minuteBucket: string; packets: number; bytes: number }>;
+
+    const volumeLast60m = buildLast60MinutesVolumeSeries(rawLast60m, Date.now());
 
     const topSrcIps = db
       .prepare(
@@ -627,6 +711,52 @@ export function createApiRouter() {
       )
       .all(orgId);
 
+    const allApps24h = db
+      .prepare(
+        `SELECT app_label as name, COUNT(*) as count
+         FROM packet_events
+         WHERE organization_id = ? AND observed_at >= ?
+         GROUP BY app_label
+         ORDER BY count DESC`
+      )
+      .all(orgId, since24h) as Array<{ name: string; count: number }>;
+
+    const allProtos24h = db
+      .prepare(
+        `SELECT protocol as name, COUNT(*) as count
+         FROM packet_events
+         WHERE organization_id = ? AND observed_at >= ?
+         GROUP BY protocol`
+      )
+      .all(orgId, since24h) as Array<{ name: string; count: number }>;
+
+    let voipVideoPackets = 0;
+    let messagingChatPackets = 0;
+    const activeVoipSet = new Set<string>();
+    const activeMsgSet = new Set<string>();
+    const topPlatforms: Array<{ name: string; category: 'voip_video' | 'messaging_chat'; packets: number }> = [];
+
+    for (const row of allApps24h) {
+      const cat = getApplicationCategory(row.name);
+      if (cat === 'voip_video') {
+        voipVideoPackets += row.count;
+        activeVoipSet.add(row.name);
+        if (topPlatforms.length < 8) topPlatforms.push({ name: row.name, category: 'voip_video', packets: row.count });
+      } else if (cat === 'messaging_chat') {
+        messagingChatPackets += row.count;
+        activeMsgSet.add(row.name);
+        if (topPlatforms.length < 8) topPlatforms.push({ name: row.name, category: 'messaging_chat', packets: row.count });
+      }
+    }
+
+    let sipAndMediaPackets = 0;
+    for (const row of allProtos24h) {
+      const role = classifyProtocolRole(row.name);
+      if (role === 'voip_signaling' || role === 'media_transport' || role === 'nat_traversal') {
+        sipAndMediaPackets += row.count;
+      }
+    }
+
     res.json({
       kpis: {
         packets24h: kpis?.packets24h ?? 0,
@@ -642,9 +772,18 @@ export function createApiRouter() {
         unclassifiedPackets: kpis?.unclassifiedCount ?? 0,
         lastPacketAt: kpis?.lastPacketAt ?? null,
       },
+      voipAndChat: {
+        voipVideoPackets,
+        messagingChatPackets,
+        sipAndMediaPackets,
+        activeVoipApps: activeVoipSet.size,
+        activeMessagingApps: activeMsgSet.size,
+        topPlatforms,
+      },
       protocolDistribution,
       appDistribution,
       volumeTimeline,
+      volumeLast60m,
       topSrcIps,
       topDstIps,
       recentFeed,
@@ -691,7 +830,9 @@ export function createApiRouter() {
           p.transport, p.protocol, p.app_label as appLabel,
           COALESCE(p.tls_sni, p.dns_query, p.http_host) as hostname,
           p.packet_length as packetLength, p.confidence, p.detection_method as detectionMethod,
-          p.classification_mode as classificationMode, p.traffic_direction as trafficDirection
+          p.classification_mode as classificationMode, p.traffic_direction as trafficDirection,
+          p.tls_alpn as tlsAlpn, p.tls_ja3 as tlsJa3, p.tls_ja4 as tlsJa4,
+          p.tls_cipher_suite as tlsCipherSuite, p.tls_version as tlsVersion
          FROM packet_events p
          JOIN sensors s ON p.sensor_id = s.id
          WHERE ${whereSql}
@@ -713,6 +854,22 @@ export function createApiRouter() {
     const orgId = req.tenant!.organizationId;
     const db = getDb();
     const { clauses, params } = buildTrafficFilters(orgId, req.query);
+    const sortColumnMap: Record<string, string> = {
+      observedAt: 'p.observed_at',
+      protocol: 'p.protocol',
+      appLabel: 'p.app_label',
+      packetLength: 'p.packet_length',
+      srcIp: 'p.src_ip',
+      dstIp: 'p.dst_ip',
+      confidence: 'p.confidence',
+    };
+    const sortBy = sortColumnMap[String(req.query.sortBy || 'observedAt')] || 'p.observed_at';
+    const sortDir = String(req.query.sortDir || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
+    const hasPageSize = req.query.pageSize !== undefined;
+    const limit = hasPageSize ? Math.min(5000, Math.max(1, Number(req.query.pageSize || 25))) : 5000;
+    const page = Math.max(1, Number(req.query.page || 1));
+    const offset = hasPageSize ? (page - 1) * limit : 0;
+
     const rows = db
       .prepare(
         `SELECT p.observed_at, s.name as sensor_name, p.src_ip, p.src_port, p.dst_ip, p.dst_port,
@@ -721,10 +878,10 @@ export function createApiRouter() {
          FROM packet_events p
          JOIN sensors s ON p.sensor_id = s.id
          WHERE ${clauses.join(' AND ')}
-         ORDER BY p.observed_at DESC
-         LIMIT 5000`
+         ORDER BY ${sortBy} ${sortDir}
+         LIMIT ? OFFSET ?`
       )
-      .all(...params) as any[];
+      .all(...params, limit, offset) as any[];
 
     const header = 'Timestamp,Sensor,Source IP,Source Port,Destination IP,Destination Port,Transport,Protocol,Application,Hostname,Packet Size,Confidence,Evidence';
     const csvLines = rows.map((r) =>
@@ -778,7 +935,7 @@ export function createApiRouter() {
     const orgId = req.tenant!.organizationId;
     const db = getDb();
 
-    const summary = db
+    const rawSummary = db
       .prepare(
         `SELECT app_label as appName, confidence, classification_mode as classificationMode,
           COUNT(*) as packetCount, SUM(packet_length) as byteCount, MAX(observed_at) as lastSeenAt
@@ -787,9 +944,9 @@ export function createApiRouter() {
          GROUP BY app_label, confidence, classification_mode
          ORDER BY packetCount DESC`
       )
-      .all(orgId);
+      .all(orgId) as any[];
 
-    const detections = db
+    const rawDetections = db
       .prepare(
         `SELECT a.id, a.app_name as appName, a.evidence_source as evidenceSource, a.confidence,
           a.classification_mode as classificationMode, a.observed_at as observedAt,
@@ -801,30 +958,182 @@ export function createApiRouter() {
          ORDER BY a.observed_at DESC
          LIMIT 200`
       )
-      .all(orgId);
+      .all(orgId) as any[];
 
-    res.json({ summary, detections });
+    let voipVideoPackets = 0;
+    let messagingChatPackets = 0;
+    let cloudNetworkPackets = 0;
+    let unclassifiedPackets = 0;
+    const voipApps = new Set<string>();
+    const messagingApps = new Set<string>();
+
+    const summary = rawSummary.map((row) => {
+      const category = getApplicationCategory(row.appName);
+      if (category === 'voip_video') {
+        voipVideoPackets += row.packetCount;
+        voipApps.add(row.appName);
+      } else if (category === 'messaging_chat') {
+        messagingChatPackets += row.packetCount;
+        messagingApps.add(row.appName);
+      } else if (category === 'unclassified') {
+        unclassifiedPackets += row.packetCount;
+      } else {
+        cloudNetworkPackets += row.packetCount;
+      }
+      return {
+        ...row,
+        category,
+      };
+    });
+
+    const detections = rawDetections.map((d) => ({
+      ...d,
+      category: getApplicationCategory(d.appName),
+      communicationRole: getCommunicationRole(d.protocol || '', d.appName),
+    }));
+
+    const protoCounts = db
+      .prepare(
+        `SELECT protocol, COUNT(*) as cnt
+         FROM packet_events
+         WHERE organization_id = ?
+         GROUP BY protocol`
+      )
+      .all(orgId) as Array<{ protocol: string; cnt: number }>;
+
+    let signalingPackets = 0;
+    let mediaStreamPackets = 0;
+    for (const p of protoCounts) {
+      const role = classifyProtocolRole(p.protocol);
+      if (role === 'voip_signaling' || role === 'nat_traversal') signalingPackets += p.cnt;
+      if (role === 'media_transport') mediaStreamPackets += p.cnt;
+    }
+
+    const fingerprintPackets = db
+      .prepare(
+        `SELECT p.observed_at as observedAt, s.name as sensorName,
+          p.src_ip as srcIp, p.src_port as srcPort,
+          p.dst_ip as dstIp, p.dst_port as dstPort,
+          p.transport, p.protocol, p.packet_length as packetLength,
+          p.app_label as appLabel, p.sdp_media as sdpMedia
+         FROM packet_events p
+         JOIN sensors s ON p.sensor_id = s.id
+         WHERE p.organization_id = ?
+         ORDER BY p.observed_at DESC
+         LIMIT 2000`
+      )
+      .all(orgId) as any[];
+
+    const cadenceFingerprints = buildTrafficFingerprints(fingerprintPackets);
+
+    const tlsRows = db
+      .prepare(
+        `SELECT tls_ja3 as tlsJa3, tls_ja4 as tlsJa4, tls_alpn as tlsAlpn,
+          tls_cipher_suite as tlsCipherSuite, tls_version as tlsVersion,
+          tls_sni as tlsSni, app_label as appLabel, packet_length as packetLength, observed_at as observedAt
+         FROM packet_events
+         WHERE organization_id = ?
+           AND (tls_ja3 IS NOT NULL OR tls_ja4 IS NOT NULL OR tls_alpn IS NOT NULL OR tls_cipher_suite IS NOT NULL OR tls_sni IS NOT NULL)
+         ORDER BY observed_at DESC
+         LIMIT 2500`
+      )
+      .all(orgId) as any[];
+    const tlsFingerprintSummary = aggregateTlsFingerprints(tlsRows);
+
+    res.json({
+      summary,
+      detections,
+      categories: {
+        voipVideoPackets,
+        messagingChatPackets,
+        cloudNetworkPackets,
+        unclassifiedPackets,
+        voipVideoApps: voipApps.size,
+        messagingChatApps: messagingApps.size,
+        signalingPackets,
+        mediaStreamPackets,
+      },
+      cadenceFingerprints,
+      tlsFingerprintSummary,
+    });
   });
 
-  router.get('/protocols', requireUserAuth, requireTenantAccess('viewer'), (req: AuthRequest, res) => {
+  router.get('/protocols', requireUserAuth, requireTenantAccess('viewer'), async (req: AuthRequest, res) => {
     const orgId = req.tenant!.organizationId;
     const db = getDb();
+    const refreshGeo = req.query.refreshGeo === '1';
 
-    const summary = db
+    const rawSummary = db
       .prepare(
         `SELECT pd.protocol,
           COUNT(*) as totalObservations,
           SUM(CASE WHEN pd.dissector_confirmed = 1 THEN 1 ELSE 0 END) as confirmedCount,
           SUM(CASE WHEN pd.dissector_confirmed = 0 THEN 1 ELSE 0 END) as heuristicCount,
+          SUM(COALESCE(p.packet_length, 0)) as totalBytes,
           MAX(pd.observed_at) as lastSeenAt
          FROM protocol_detections pd
+         LEFT JOIN packet_events p ON pd.packet_event_id = p.id
          WHERE pd.organization_id = ?
          GROUP BY pd.protocol
          ORDER BY totalObservations DESC`
       )
-      .all(orgId);
+      .all(orgId) as any[];
 
-    const recent = db
+    const rawTransportBreakdown = db
+      .prepare(
+        `SELECT pd.protocol,
+          UPPER(COALESCE(p.transport, '')) as transport,
+          COUNT(*) as totalObservations,
+          SUM(CASE WHEN pd.dissector_confirmed = 1 THEN 1 ELSE 0 END) as confirmedCount,
+          SUM(CASE WHEN pd.dissector_confirmed = 0 THEN 1 ELSE 0 END) as heuristicCount,
+          SUM(COALESCE(p.packet_length, 0)) as totalBytes,
+          SUM(CASE WHEN p.src_port = 443 OR p.dst_port = 443 THEN 1 ELSE 0 END) as port443Count
+         FROM protocol_detections pd
+         LEFT JOIN packet_events p ON pd.packet_event_id = p.id
+         WHERE pd.organization_id = ?
+         GROUP BY pd.protocol, UPPER(COALESCE(p.transport, ''))`
+      )
+      .all(orgId) as Array<{
+        protocol: string;
+        transport: string;
+        totalObservations: number;
+        confirmedCount: number;
+        heuristicCount: number;
+        totalBytes: number;
+        port443Count: number;
+      }>;
+
+    const transportMetaByProto = new Map<
+      string,
+      {
+        transports: Set<string>;
+        port443Count: number;
+        transportCounts: Record<
+          string,
+          { totalObservations: number; confirmedCount: number; heuristicCount: number; totalBytes: number }
+        >;
+      }
+    >();
+
+    for (const tb of rawTransportBreakdown) {
+      let entry = transportMetaByProto.get(tb.protocol);
+      if (!entry) {
+        entry = { transports: new Set(), port443Count: 0, transportCounts: {} };
+        transportMetaByProto.set(tb.protocol, entry);
+      }
+      entry.port443Count += tb.port443Count || 0;
+      if (tb.transport) {
+        entry.transports.add(tb.transport);
+        entry.transportCounts[tb.transport] = {
+          totalObservations: tb.totalObservations,
+          confirmedCount: tb.confirmedCount,
+          heuristicCount: tb.heuristicCount,
+          totalBytes: tb.totalBytes || 0,
+        };
+      }
+    }
+
+    const rawRecent = db
       .prepare(
         `SELECT pd.id, pd.protocol, pd.dissector_confirmed as dissectorConfirmed, pd.evidence, pd.observed_at as observedAt,
           s.name as sensorName, p.src_ip as srcIp, p.dst_ip as dstIp, p.src_port as srcPort, p.dst_port as dstPort, p.transport
@@ -835,9 +1144,148 @@ export function createApiRouter() {
          ORDER BY pd.observed_at DESC
          LIMIT 150`
       )
-      .all(orgId);
+      .all(orgId) as any[];
 
-    res.json({ summary, recent });
+    let voipSignalingPackets = 0;
+    let natTraversalPackets = 0;
+    let mediaTransportPackets = 0;
+    let chatSignalingPackets = 0;
+
+    const summary = rawSummary.map((row) => {
+      const protocolRole = classifyProtocolRole(row.protocol);
+      if (protocolRole === 'voip_signaling') voipSignalingPackets += row.totalObservations;
+      if (protocolRole === 'nat_traversal') natTraversalPackets += row.totalObservations;
+      if (protocolRole === 'media_transport') mediaTransportPackets += row.totalObservations;
+      if (protocolRole === 'chat_signaling') chatSignalingPackets += row.totalObservations;
+      const tMeta = transportMetaByProto.get(row.protocol);
+      return {
+        ...row,
+        totalBytes: row.totalBytes || 0,
+        protocolRole,
+        transports: tMeta ? Array.from(tMeta.transports) : [],
+        port443Count: tMeta ? tMeta.port443Count : 0,
+        transportCounts: tMeta ? tMeta.transportCounts : {},
+      };
+    });
+
+    const recent = rawRecent.map((row) => ({
+      ...row,
+      protocolRole: classifyProtocolRole(row.protocol),
+    }));
+
+    const rtpPackets = db
+      .prepare(
+        `SELECT p.observed_at as observedAt, s.name as sensorName,
+          p.src_ip as srcIp, p.src_port as srcPort,
+          p.dst_ip as dstIp, p.dst_port as dstPort,
+          p.protocol, p.packet_length as packetLength,
+          p.rtp_seq as rtpSeq, p.rtp_ssrc as rtpSsrc, p.rtp_payload_type as rtpPayloadType
+         FROM packet_events p
+         JOIN sensors s ON p.sensor_id = s.id
+         WHERE p.organization_id = ? AND UPPER(p.protocol) IN ('RTP', 'SRTP', 'RTCP')
+         ORDER BY p.observed_at DESC
+         LIMIT 1000`
+      )
+      .all(orgId) as any[];
+
+    const rtpJitter = analyzeRtpJitter(rtpPackets);
+
+    const voipHeatmapPackets = db
+      .prepare(
+        `SELECT p.observed_at as observedAt, p.src_ip as srcIp, p.dst_ip as dstIp, p.protocol
+         FROM packet_events p
+         WHERE p.organization_id = ?
+           AND UPPER(p.protocol) IN ('RTP', 'SRTP', 'RTCP', 'SIP', 'SIP/TLS', 'SDP', 'H.323', 'MGCP', 'SCCP', 'IAX2', 'STUN', 'TURN', 'DTLS', 'DTLSV1.2', 'DTLSV1.3')
+         ORDER BY p.observed_at DESC
+         LIMIT 1500`
+      )
+      .all(orgId) as any[];
+
+    const latencyHeatmap = buildVoipLatencyHeatmap(voipHeatmapPackets);
+
+    const cdrPackets = db
+      .prepare(
+        `SELECT p.observed_at as observedAt, s.name as sensorName,
+          p.src_ip as srcIp, p.src_port as srcPort,
+          p.dst_ip as dstIp, p.dst_port as dstPort,
+          p.transport, p.protocol, p.packet_length as packetLength,
+          p.app_label as appLabel, p.sdp_media as sdpMedia,
+          p.sip_call_id_hash as sipCallIdHash,
+          p.rtp_seq as rtpSeq, p.rtp_ssrc as rtpSsrc, p.rtp_payload_type as rtpPayloadType,
+          (SELECT pd.evidence FROM protocol_detections pd WHERE pd.packet_event_id = p.id LIMIT 1) as protocolEvidence,
+          (SELECT st.message_type FROM stun_turn_events st WHERE st.packet_event_id = p.id LIMIT 1) as stunMessageType
+         FROM packet_events p
+         JOIN sensors s ON p.sensor_id = s.id
+         WHERE p.organization_id = ?
+           AND UPPER(p.protocol) IN ('SIP', 'SIP/TLS', 'SIPS', 'H.323', 'H323', 'MGCP', 'SDP', 'SCCP', 'IAX2', 'RTP', 'SRTP', 'RTCP', 'STUN', 'TURN')
+         ORDER BY p.observed_at DESC
+         LIMIT 2000`
+      )
+      .all(orgId) as any[];
+
+    const callDetailRecords = buildCallDetailRecords(cdrPackets);
+
+    // Geospatial VoIP MOS Heatmap across located origin/destination public endpoints
+    const voipPublicIps = new Set<string>();
+    for (const stream of rtpJitter.streams) {
+      const srcNorm = normalizeIp(stream.srcIp);
+      const dstNorm = normalizeIp(stream.dstIp);
+      if (srcNorm && !isPrivateOrReservedIp(srcNorm)) voipPublicIps.add(srcNorm);
+      if (dstNorm && !isPrivateOrReservedIp(dstNorm)) voipPublicIps.add(dstNorm);
+    }
+
+    const orgSettings = db
+      .prepare(`SELECT geoip_enabled FROM organization_settings WHERE organization_id = ?`)
+      .get(orgId) as { geoip_enabled: number } | undefined;
+    const geoipAllowed = !orgSettings || orgSettings.geoip_enabled === 1;
+
+    const ipIntelMap = new Map<string, IpIntelRecord | null>();
+    let externalGeoLookups = 0;
+
+    for (const ip of voipPublicIps) {
+      const cached = ipIntelDbAdapter.getCachedIpIntel(ip);
+      const shouldRefresh =
+        refreshGeo &&
+        geoipAllowed &&
+        externalGeoLookups < 10 &&
+        (!cached || cached.providerSource === 'unavailable');
+
+      if (shouldRefresh) {
+        const fresh = await resolvePublicIpIntelligence(ip, ipIntelDbAdapter, {
+          forceRefresh: true,
+          skipExternal: false,
+        });
+        if (fresh && fresh.providerSource !== 'rate_limited') {
+          externalGeoLookups++;
+        }
+        ipIntelMap.set(ip, fresh);
+      } else {
+        ipIntelMap.set(ip, cached);
+      }
+    }
+
+    const geoMosHeatmap = buildVoipGeoMosHeatmap(rtpJitter.streams, ipIntelMap, 'all');
+    const geoMosHeatmapScopes = {
+      all: geoMosHeatmap,
+      origin: buildVoipGeoMosHeatmap(rtpJitter.streams, ipIntelMap, 'origin'),
+      destination: buildVoipGeoMosHeatmap(rtpJitter.streams, ipIntelMap, 'destination'),
+    };
+
+    res.json({
+      summary,
+      recent,
+      commsSummary: {
+        voipSignalingPackets,
+        natTraversalPackets,
+        mediaTransportPackets,
+        chatSignalingPackets,
+      },
+      rtpJitter,
+      latencyHeatmap,
+      callDetailRecords,
+      geoMosHeatmap,
+      geoMosHeatmapScopes,
+    });
   });
 
   router.get('/stun-turn', requireUserAuth, requireTenantAccess('viewer'), (req: AuthRequest, res) => {
@@ -1006,6 +1454,7 @@ export function createApiRouter() {
           orgName: intel.orgName,
           countryCode: intel.countryCode,
           countryName: intel.countryName,
+          region: intel.region ?? null,
           city: intel.city,
           latitude: intel.latitude,
           longitude: intel.longitude,
@@ -1032,7 +1481,7 @@ export function createApiRouter() {
         `SELECT ep.ip, ep.activityCount, ep.lastObservedAt,
           intel.ip_version as ipVersion, intel.is_public as isPublic, intel.asn, intel.isp,
           intel.org_name as orgName, intel.country_code as countryCode, intel.country_name as countryName,
-          intel.city, intel.latitude, intel.longitude, intel.provider_source as providerSource,
+          intel.region, intel.city, intel.latitude, intel.longitude, intel.provider_source as providerSource,
           intel.last_refreshed_at as lastRefreshedAt
          FROM (
            SELECT ip, SUM(cnt) as activityCount, MAX(lastSeen) as lastObservedAt
@@ -1077,6 +1526,7 @@ export function createApiRouter() {
                 orgName: fresh.orgName,
                 countryCode: fresh.countryCode,
                 countryName: fresh.countryName,
+                region: fresh.region ?? null,
                 city: fresh.city,
                 latitude: fresh.latitude,
                 longitude: fresh.longitude,
@@ -1102,9 +1552,149 @@ export function createApiRouter() {
     res.json({ intel, rateLimit: getGeoIpRateLimitStatus() });
   });
 
+  router.get('/topology', requireUserAuth, requireTenantAccess('viewer'), (req: AuthRequest, res) => {
+    const orgId = req.tenant!.organizationId;
+    const db = getDb();
+    const sensorId = req.query.sensorId ? String(req.query.sensorId) : null;
+
+    const flows = db
+      .prepare(
+        `SELECT src_ip as srcIp, dst_ip as dstIp, protocol, app_label as appLabel,
+          packet_count as packetCount, byte_count as byteCount
+         FROM network_flows
+         WHERE organization_id = ? ${sensorId ? 'AND sensor_id = ?' : ''}
+         ORDER BY last_seen_at DESC
+         LIMIT 200`
+      )
+      .all(...(sensorId ? [orgId, sensorId] : [orgId])) as any[];
+
+    const ipIntelMap = new Map<string, any>();
+    for (const f of flows) {
+      for (const raw of [f.srcIp, f.dstIp]) {
+        const clean = stripCidrSuffix(raw);
+        if (clean && !isPrivateOrReservedIp(clean) && !ipIntelMap.has(clean)) {
+          ipIntelMap.set(clean, ipIntelDbAdapter.getCachedIpIntel(clean));
+        }
+      }
+    }
+
+    res.json(buildTopologyGraph(flows, ipIntelMap));
+  });
+
+  router.get('/investigate/endpoint', requireUserAuth, requireTenantAccess('viewer'), async (req: AuthRequest, res) => {
+    const orgId = req.tenant!.organizationId;
+    const rawIp = String(req.query.ip || '');
+    const ip = normalizeIp(rawIp);
+    if (!ip) {
+      return res.status(400).json({ error: 'Valid IP address is required' });
+    }
+    const db = getDb();
+    const isPublic = !isPrivateOrReservedIp(ip);
+    let intel: IpIntelRecord | null = null;
+    if (isPublic) {
+      intel = await resolvePublicIpIntelligence(ip, ipIntelDbAdapter, { skipExternal: true });
+      if (!intel) {
+        intel = await resolvePublicIpIntelligence(ip, ipIntelDbAdapter, { skipExternal: false });
+      }
+    }
+
+    const totalsRow = db
+      .prepare(
+        `SELECT COUNT(*) as packets, COALESCE(SUM(packet_length), 0) as bytes,
+          SUM(CASE WHEN dst_ip = ? THEN 1 ELSE 0 END) as inboundPackets,
+          SUM(CASE WHEN src_ip = ? THEN 1 ELSE 0 END) as outboundPackets,
+          MIN(observed_at) as firstSeenAt, MAX(observed_at) as lastSeenAt
+         FROM packet_events
+         WHERE organization_id = ? AND (src_ip = ? OR dst_ip = ?)`
+      )
+      .get(ip, ip, orgId, ip, ip) as any;
+
+    const topProtocols = db
+      .prepare(
+        `SELECT protocol, COUNT(*) as packets, COALESCE(SUM(packet_length), 0) as bytes
+         FROM packet_events
+         WHERE organization_id = ? AND (src_ip = ? OR dst_ip = ?)
+         GROUP BY protocol ORDER BY packets DESC LIMIT 10`
+      )
+      .all(orgId, ip, ip);
+
+    const topApps = db
+      .prepare(
+        `SELECT app_label as appLabel, COUNT(*) as packets
+         FROM packet_events
+         WHERE organization_id = ? AND (src_ip = ? OR dst_ip = ?)
+         GROUP BY app_label ORDER BY packets DESC LIMIT 10`
+      )
+      .all(orgId, ip, ip);
+
+    const tlsFingerprints = db
+      .prepare(
+        `SELECT tls_ja3 as ja3, tls_ja4 as ja4, tls_alpn as alpn, tls_cipher_suite as cipherSuite, COUNT(*) as packets
+         FROM packet_events
+         WHERE organization_id = ? AND (src_ip = ? OR dst_ip = ?)
+           AND (tls_ja3 IS NOT NULL OR tls_ja4 IS NOT NULL OR tls_alpn IS NOT NULL OR tls_cipher_suite IS NOT NULL)
+         GROUP BY tls_ja3, tls_ja4, tls_alpn, tls_cipher_suite
+         ORDER BY packets DESC LIMIT 10`
+      )
+      .all(orgId, ip, ip);
+
+    const peers = db
+      .prepare(
+        `SELECT CASE WHEN src_ip = ? THEN dst_ip ELSE src_ip END as ip,
+          COUNT(*) as packets, COALESCE(SUM(packet_length), 0) as bytes,
+          GROUP_CONCAT(DISTINCT protocol) as protocols
+         FROM packet_events
+         WHERE organization_id = ? AND (src_ip = ? OR dst_ip = ?)
+         GROUP BY ip
+         ORDER BY packets DESC
+         LIMIT 15`
+      )
+      .all(ip, orgId, ip, ip) as any[];
+
+    const recentPackets = db
+      .prepare(
+        `SELECT p.id, p.observed_at as observedAt, p.sensor_id as sensorId, s.name as sensorName,
+          p.src_ip as srcIp, p.src_port as srcPort, p.dst_ip as dstIp, p.dst_port as dstPort,
+          p.transport, p.protocol, p.app_label as appLabel,
+          COALESCE(p.tls_sni, p.dns_query, p.http_host) as hostname,
+          p.packet_length as packetLength, p.confidence, p.detection_method as detectionMethod,
+          p.tls_alpn as tlsAlpn, p.tls_ja3 as tlsJa3, p.tls_ja4 as tlsJa4
+         FROM packet_events p
+         JOIN sensors s ON p.sensor_id = s.id
+         WHERE p.organization_id = ? AND (p.src_ip = ? OR p.dst_ip = ?)
+         ORDER BY p.observed_at DESC
+         LIMIT 25`
+      )
+      .all(orgId, ip, ip);
+
+    res.json({
+      ip,
+      isPublic,
+      intel,
+      totals: {
+        packets: totalsRow?.packets ?? 0,
+        bytes: totalsRow?.bytes ?? 0,
+        inboundPackets: totalsRow?.inboundPackets ?? 0,
+        outboundPackets: totalsRow?.outboundPackets ?? 0,
+        uniquePeers: peers.length,
+        firstSeenAt: totalsRow?.firstSeenAt ?? null,
+        lastSeenAt: totalsRow?.lastSeenAt ?? null,
+      },
+      topProtocols,
+      topApps,
+      tlsFingerprints,
+      peers,
+      recentPackets,
+    });
+  });
+
   // ==========================================
-  // SENSOR MANAGEMENT
+  // SENSOR MANAGEMENT, BPF PRESETS & CAPTURE IMPORT
   // ==========================================
+  router.get('/bpf-presets', requireUserAuth, requireTenantAccess('viewer'), (_req: AuthRequest, res) => {
+    res.json({ presets: BPF_CAPTURE_PRESETS });
+  });
+
   router.get('/sensors', requireUserAuth, requireTenantAccess('viewer'), (req: AuthRequest, res) => {
     const orgId = req.tenant!.organizationId;
     const db = getDb();
@@ -1117,6 +1707,9 @@ export function createApiRouter() {
           s.packets_observed as packetsObserved, s.records_parsed as recordsParsed,
           s.records_queued as recordsQueued, s.records_submitted as recordsSubmitted,
           s.records_accepted as recordsAccepted, s.records_rejected as recordsRejected,
+          s.cpu_pct as cpuPct, s.mem_mb as memMb, s.ring_buffer_pct as ringBufferPct,
+          s.packets_dropped as packetsDropped, s.clock_offset_ms as clockOffsetMs,
+          s.bpf_filter as bpfFilter, s.bpf_preset_name as bpfPresetName,
           s.last_heartbeat_at as lastHeartbeatAt, s.last_packet_at as lastPacketAt,
           s.last_error as lastError, s.revoked_at as revokedAt, s.created_at as createdAt
          FROM sensors s
@@ -1192,6 +1785,8 @@ export function createApiRouter() {
       name: z.string().min(2).max(120).optional(),
       networkId: z.string().max(128).nullable().optional(),
       action: z.enum(['pause', 'resume', 'revoke']).optional(),
+      bpfPresetName: z.string().max(64).optional(),
+      bpfFilter: z.string().max(240).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid sensor update payload' });
@@ -1207,12 +1802,30 @@ export function createApiRouter() {
       revokedAt = now;
     }
 
+    let nextBpfPreset: string | null = null;
+    let nextBpfFilter: string | null = null;
+    if (parsed.data.bpfPresetName) {
+      const preset = getBpfPresetById(parsed.data.bpfPresetName);
+      nextBpfPreset = preset.id;
+      nextBpfFilter = parsed.data.bpfFilter ? parsed.data.bpfFilter : preset.filter;
+    } else if (parsed.data.bpfFilter !== undefined) {
+      nextBpfPreset = 'custom';
+      nextBpfFilter = parsed.data.bpfFilter;
+    }
+    if (nextBpfFilter !== null) {
+      const check = validateBpfFilter(nextBpfFilter);
+      if (!check.valid) return res.status(400).json({ error: check.error || 'Invalid BPF filter' });
+      nextBpfFilter = check.clean;
+    }
+
     db.prepare(
       `UPDATE sensors SET
         name = COALESCE(?, name),
         network_id = COALESCE(?, network_id),
         status = ?,
         revoked_at = ?,
+        bpf_preset_name = COALESCE(?, bpf_preset_name),
+        bpf_filter = COALESCE(?, bpf_filter),
         updated_at = ?
        WHERE id = ? AND organization_id = ?`
     ).run(
@@ -1220,13 +1833,38 @@ export function createApiRouter() {
       parsed.data.networkId ?? null,
       nextStatus,
       revokedAt,
+      nextBpfPreset,
+      nextBpfFilter,
       now,
       sensorId,
       orgId
     );
 
     writeAuditLog(orgId, req.authUser!.id, req.authUser!.email, `sensor.${parsed.data.action || 'updated'}`, 'sensor', sensorId, parsed.data);
-    res.json({ ok: true, id: sensorId, status: nextStatus, revokedAt });
+    res.json({ ok: true, id: sensorId, status: nextStatus, revokedAt, bpfPresetName: nextBpfPreset || existing.bpf_preset_name, bpfFilter: nextBpfFilter || existing.bpf_filter });
+  });
+
+  router.get('/sensors/:id/bpf-config', requireUserAuth, requireTenantAccess('viewer'), (req: AuthRequest, res) => {
+    const sensorId = req.params.id;
+    const orgId = req.tenant!.organizationId;
+    const db = getDb();
+    const row = db
+      .prepare(`SELECT id, name, bpf_preset_name as bpfPresetName, bpf_filter as bpfFilter FROM sensors WHERE id = ? AND organization_id = ?`)
+      .get(sensorId, orgId) as any;
+    if (!row) return res.status(404).json({ error: 'Sensor not found' });
+    const filter = row.bpfFilter || 'ip or ip6';
+    const content = [
+      `# PacketScope Remote BPF Capture Profile`,
+      `# Sensor: ${row.name} (${row.id})`,
+      `# Preset: ${row.bpfPresetName || 'all-metadata'}`,
+      `# Zero-Payload Policy: Header metadata capture only`,
+      ``,
+      filter,
+      ``,
+    ].join('\n');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="packetscope-${row.id}.bpf"`);
+    res.send(content);
   });
 
   router.post('/sensors/:id/rotate-token', requireUserAuth, requireTenantAccess('admin'), (req: AuthRequest, res) => {
@@ -1296,6 +1934,88 @@ export function createApiRouter() {
     } catch (err: any) {
       console.error('Queue import failure:', err);
       res.status(500).json({ error: 'Internal queue import failure' });
+    }
+  });
+
+  router.post('/sensors/:id/import-file', requireUserAuth, requireTenantAccess('analyst'), async (req: AuthRequest, res) => {
+    const sensorId = req.params.id;
+    const orgId = req.tenant!.organizationId;
+    const db = getDb();
+
+    const sensorRow = db
+      .prepare(
+        `SELECT id, organization_id as organizationId, name, status, revoked_at as revokedAt
+         FROM sensors
+         WHERE id = ? AND organization_id = ?`
+      )
+      .get(sensorId, orgId) as any;
+
+    if (!sensorRow) return res.status(404).json({ error: 'Sensor not found' });
+    if (sensorRow.revokedAt) return res.status(403).json({ error: 'Sensor credential is revoked' });
+    if (sensorRow.status === 'paused') return res.status(409).json({ error: 'Sensor is paused' });
+
+    const schema = z.object({
+      fileName: z.string().min(1).max(200),
+      format: z.enum(['auto', 'pcap', 'pcapng', 'suricata', 'zeek', 'queue']).default('auto'),
+      contentBase64: z.string().min(4).max(12_000_000),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid capture file upload payload' });
+    }
+
+    try {
+      const rawBuf = Buffer.from(parsed.data.contentBase64, 'base64');
+      if (rawBuf.length > 9_000_000) {
+        return res.status(413).json({ error: 'Capture file exceeds 9MB import limit' });
+      }
+      const extracted = detectAndParseCaptureFile(rawBuf, parsed.data.fileName, parsed.data.format, 1500);
+      if (extracted.events.length === 0) {
+        return res.status(400).json({ error: 'No valid IP/transport packet headers found in capture file' });
+      }
+
+      let accepted = 0;
+      let duplicates = 0;
+      let rejected = 0;
+      let alertsTriggered = 0;
+
+      for (let i = 0; i < extracted.events.length; i += 500) {
+        const chunk = extracted.events.slice(i, i + 500);
+        const batchRes = await processIngestBatch(
+          {
+            id: sensorRow.id,
+            organizationId: sensorRow.organizationId,
+            name: sensorRow.name,
+            status: sensorRow.status,
+          },
+          chunk
+        );
+        accepted += batchRes.accepted;
+        duplicates += batchRes.duplicates;
+        rejected += batchRes.rejected;
+        alertsTriggered += batchRes.alertsTriggered;
+      }
+
+      writeAuditLog(orgId, req.authUser!.id, req.authUser!.email, 'sensor.capture_imported', 'sensor', sensorId, {
+        fileName: parsed.data.fileName,
+        formatDetected: extracted.format,
+        parsedCount: extracted.events.length,
+        accepted,
+      });
+
+      res.json({
+        ok: true,
+        sensorId,
+        formatDetected: extracted.format,
+        parsedCount: extracted.events.length,
+        skippedRecords: extracted.skippedRecords,
+        accepted,
+        duplicates,
+        rejected,
+        alertsTriggered,
+      });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Failed to parse header-only capture file' });
     }
   });
 
@@ -1438,13 +2158,43 @@ export function createApiRouter() {
         'dns_burst',
         'connection_volume',
         'new_public_endpoint',
+        'voip_mos_below',
+        'sip_failure_spike',
+        'sip_registration_burst',
+        'voip_one_way_media',
+        'port_scan_sweep',
+        'c2_beaconing',
+        'dns_high_entropy',
+        'unusual_asn_shift',
       ]),
-      threshold: z.number().int().min(1).max(1000000),
+      threshold: z.number().min(1).max(1000000),
       windowMinutes: z.number().int().min(1).max(1440).default(5),
       severity: z.enum(['info', 'warning', 'critical']).default('warning'),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid alert rule payload' });
+
+    const isMosRule = parsed.data.ruleType === 'voip_mos_below';
+    const isVoipPolicyRule =
+      parsed.data.ruleType === 'sip_failure_spike' ||
+      parsed.data.ruleType === 'sip_registration_burst' ||
+      parsed.data.ruleType === 'voip_one_way_media';
+    const isAnomalyRule =
+      parsed.data.ruleType === 'port_scan_sweep' ||
+      parsed.data.ruleType === 'c2_beaconing' ||
+      parsed.data.ruleType === 'dns_high_entropy' ||
+      parsed.data.ruleType === 'unusual_asn_shift';
+
+    const normalizedThreshold = isMosRule
+      ? Number(parsed.data.threshold.toFixed(2))
+      : Math.round(parsed.data.threshold);
+
+    if (isMosRule && (normalizedThreshold < 1.0 || normalizedThreshold > 4.5)) {
+      return res.status(400).json({ error: 'MOS alert threshold must be between 1.00 and 4.50' });
+    }
+    if (!isMosRule && (!Number.isInteger(parsed.data.threshold) || normalizedThreshold < 1)) {
+      return res.status(400).json({ error: 'Threshold must be a positive integer for this rule type' });
+    }
 
     const orgId = req.tenant!.organizationId;
     const db = getDb();
@@ -1453,27 +2203,238 @@ export function createApiRouter() {
     db.prepare(
       `INSERT INTO alert_rules (id, organization_id, name, rule_type, threshold, window_minutes, severity, enabled, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`
-    ).run(id, orgId, parsed.data.name.trim(), parsed.data.ruleType, parsed.data.threshold, parsed.data.windowMinutes, parsed.data.severity, now);
+    ).run(
+      id,
+      orgId,
+      parsed.data.name.trim(),
+      parsed.data.ruleType,
+      normalizedThreshold,
+      parsed.data.windowMinutes,
+      parsed.data.severity,
+      now
+    );
 
-    res.status(201).json({ id, ...parsed.data, enabled: true, createdAt: now });
+    let alertsTriggered = 0;
+    if (isMosRule) alertsTriggered = evaluateAndPersistMosAlertsForOrg(orgId);
+    else if (isVoipPolicyRule) alertsTriggered = evaluateAndPersistVoipPolicyAlertsForOrg(orgId);
+    else if (isAnomalyRule) alertsTriggered = evaluateAndPersistAnomalyAlertsForOrg(orgId);
+
+    res.status(201).json({
+      id,
+      ...parsed.data,
+      threshold: normalizedThreshold,
+      enabled: true,
+      createdAt: now,
+      alertsTriggered,
+    });
   });
 
   router.patch('/alert-rules/:id', requireUserAuth, requireTenantAccess('admin'), (req: AuthRequest, res) => {
     const orgId = req.tenant!.organizationId;
     const ruleId = req.params.id;
     const db = getDb();
-    const existing = db.prepare(`SELECT id FROM alert_rules WHERE id = ? AND organization_id = ?`).get(ruleId, orgId);
+    const existing = db
+      .prepare(`SELECT id, rule_type as ruleType, enabled, threshold FROM alert_rules WHERE id = ? AND organization_id = ?`)
+      .get(ruleId, orgId) as { id: string; ruleType: string; enabled: number; threshold: number } | undefined;
     if (!existing) return res.status(404).json({ error: 'Alert rule not found' });
 
     const enabled = typeof req.body?.enabled === 'boolean' ? (req.body.enabled ? 1 : 0) : null;
-    const threshold = typeof req.body?.threshold === 'number' ? req.body.threshold : null;
-    db.prepare(`UPDATE alert_rules SET enabled = COALESCE(?, enabled), threshold = COALESCE(?, threshold) WHERE id = ? AND organization_id = ?`).run(
-      enabled,
-      threshold,
-      ruleId,
-      orgId
+    let threshold: number | null =
+      typeof req.body?.threshold === 'number' && Number.isFinite(req.body.threshold)
+        ? req.body.threshold
+        : null;
+    const severity =
+      typeof req.body?.severity === 'string' && ['info', 'warning', 'critical'].includes(req.body.severity)
+        ? req.body.severity
+        : null;
+
+    if (threshold !== null) {
+      if (existing.ruleType === 'voip_mos_below') {
+        threshold = Number(threshold.toFixed(2));
+        if (threshold < 1.0 || threshold > 4.5) {
+          return res.status(400).json({ error: 'MOS alert threshold must be between 1.00 and 4.50' });
+        }
+      } else {
+        threshold = Math.round(threshold);
+        if (threshold < 1 || threshold > 1000000) {
+          return res.status(400).json({ error: 'Threshold must be between 1 and 1000000' });
+        }
+      }
+    }
+
+    db.prepare(
+      `UPDATE alert_rules
+       SET enabled = COALESCE(?, enabled),
+           threshold = COALESCE(?, threshold),
+           severity = COALESCE(?, severity)
+       WHERE id = ? AND organization_id = ?`
+    ).run(enabled, threshold, severity, ruleId, orgId);
+
+    const finalEnabled = enabled !== null ? enabled : existing.enabled;
+    const isVoipPolicyRule =
+      existing.ruleType === 'sip_failure_spike' ||
+      existing.ruleType === 'sip_registration_burst' ||
+      existing.ruleType === 'voip_one_way_media';
+    const isAnomalyRule =
+      existing.ruleType === 'port_scan_sweep' ||
+      existing.ruleType === 'c2_beaconing' ||
+      existing.ruleType === 'dns_high_entropy' ||
+      existing.ruleType === 'unusual_asn_shift';
+    let alertsTriggered = 0;
+    if (finalEnabled === 1) {
+      if (existing.ruleType === 'voip_mos_below') {
+        alertsTriggered = evaluateAndPersistMosAlertsForOrg(orgId);
+      } else if (isVoipPolicyRule) {
+        alertsTriggered = evaluateAndPersistVoipPolicyAlertsForOrg(orgId);
+      } else if (isAnomalyRule) {
+        alertsTriggered = evaluateAndPersistAnomalyAlertsForOrg(orgId);
+      }
+    }
+
+    res.json({ ok: true, alertsTriggered });
+  });
+
+  router.delete('/alert-rules/:id', requireUserAuth, requireTenantAccess('admin'), (req: AuthRequest, res) => {
+    const orgId = req.tenant!.organizationId;
+    const ruleId = req.params.id;
+    const db = getDb();
+    const result = db
+      .prepare(`DELETE FROM alert_rules WHERE id = ? AND organization_id = ?`)
+      .run(ruleId, orgId);
+    if (result.changes === 0) return res.status(404).json({ error: 'Alert rule not found' });
+    res.json({ ok: true, deletedId: ruleId });
+  });
+
+  // ==========================================
+  // EXTERNAL ALERT DELIVERY CHANNELS
+  // ==========================================
+  router.get('/alert-channels', requireUserAuth, requireTenantAccess('viewer'), (req: AuthRequest, res) => {
+    const orgId = req.tenant!.organizationId;
+    const db = getDb();
+    const rows = db
+      .prepare(
+        `SELECT id, name, channel_type as channelType, endpoint_url as endpointUrl,
+          CASE WHEN signing_secret IS NOT NULL AND signing_secret != '' THEN 1 ELSE 0 END as hasSigningSecret,
+          min_severity as minSeverity, cooldown_minutes as cooldownMinutes,
+          enabled, last_dispatched_at as lastDispatchedAt, last_status as lastStatus, created_at as createdAt
+         FROM alert_channels
+         WHERE organization_id = ?
+         ORDER BY created_at DESC`
+      )
+      .all(orgId) as any[];
+    res.json({
+      items: rows.map((r) => ({ ...r, hasSigningSecret: Boolean(r.hasSigningSecret), enabled: Boolean(r.enabled) })),
+    });
+  });
+
+  router.post('/alert-channels', requireUserAuth, requireTenantAccess('admin'), (req: AuthRequest, res) => {
+    const schema = z.object({
+      name: z.string().min(2).max(120),
+      channelType: z.enum(['slack', 'teams', 'webhook', 'email_webhook']),
+      endpointUrl: z.string().min(8).max(512),
+      signingSecret: z.string().max(256).optional(),
+      minSeverity: z.enum(['info', 'warning', 'critical']).default('warning'),
+      cooldownMinutes: z.number().int().min(1).max(1440).default(15),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid alert channel payload' });
+
+    const urlCheck = validateWebhookUrl(parsed.data.endpointUrl);
+    if (!urlCheck.valid) return res.status(400).json({ error: urlCheck.error || 'Unsafe webhook URL' });
+
+    const orgId = req.tenant!.organizationId;
+    const db = getDb();
+    const id = newId('chn');
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO alert_channels (id, organization_id, name, channel_type, endpoint_url, signing_secret, min_severity, cooldown_minutes, enabled, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+    ).run(
+      id,
+      orgId,
+      parsed.data.name.trim(),
+      parsed.data.channelType,
+      urlCheck.normalizedUrl,
+      parsed.data.signingSecret?.trim() || null,
+      parsed.data.minSeverity,
+      parsed.data.cooldownMinutes,
+      now
     );
+
+    writeAuditLog(orgId, req.authUser!.id, req.authUser!.email, 'alert_channel.created', 'alert_channel', id, {
+      name: parsed.data.name.trim(),
+      channelType: parsed.data.channelType,
+    });
+
+    res.status(201).json({
+      id,
+      name: parsed.data.name.trim(),
+      channelType: parsed.data.channelType,
+      endpointUrl: urlCheck.normalizedUrl,
+      hasSigningSecret: Boolean(parsed.data.signingSecret?.trim()),
+      minSeverity: parsed.data.minSeverity,
+      cooldownMinutes: parsed.data.cooldownMinutes,
+      enabled: true,
+      createdAt: now,
+    });
+  });
+
+  router.patch('/alert-channels/:id', requireUserAuth, requireTenantAccess('admin'), (req: AuthRequest, res) => {
+    const orgId = req.tenant!.organizationId;
+    const id = req.params.id;
+    const db = getDb();
+    const enabled = typeof req.body?.enabled === 'boolean' ? (req.body.enabled ? 1 : 0) : null;
+    const result = db
+      .prepare(`UPDATE alert_channels SET enabled = COALESCE(?, enabled) WHERE id = ? AND organization_id = ?`)
+      .run(enabled, id, orgId);
+    if (result.changes === 0) return res.status(404).json({ error: 'Alert channel not found' });
     res.json({ ok: true });
+  });
+
+  router.delete('/alert-channels/:id', requireUserAuth, requireTenantAccess('admin'), (req: AuthRequest, res) => {
+    const orgId = req.tenant!.organizationId;
+    const id = req.params.id;
+    const db = getDb();
+    const result = db.prepare(`DELETE FROM alert_channels WHERE id = ? AND organization_id = ?`).run(id, orgId);
+    if (result.changes === 0) return res.status(404).json({ error: 'Alert channel not found' });
+    res.json({ ok: true });
+  });
+
+  router.post('/alert-channels/:id/test', requireUserAuth, requireTenantAccess('admin'), async (req: AuthRequest, res) => {
+    const orgId = req.tenant!.organizationId;
+    const id = req.params.id;
+    const db = getDb();
+    const ch = db.prepare(`SELECT id, name FROM alert_channels WHERE id = ? AND organization_id = ?`).get(id, orgId) as any;
+    if (!ch) return res.status(404).json({ error: 'Alert channel not found' });
+
+    const testAlert = {
+      id: newId('test'),
+      ruleId: null,
+      severity: 'info',
+      title: `PacketScope Test Notification (${ch.name})`,
+      description: 'Verification alert confirming external webhook delivery, payload formatting, and signing headers.',
+      triggeredAt: new Date().toISOString(),
+    };
+    const result = await dispatchAlertsForOrg(orgId, [testAlert]);
+    res.json({ ok: true, ...result });
+  });
+
+  router.get('/alert-deliveries', requireUserAuth, requireTenantAccess('viewer'), (req: AuthRequest, res) => {
+    const orgId = req.tenant!.organizationId;
+    const db = getDb();
+    const items = db
+      .prepare(
+        `SELECT d.id, d.channel_id as channelId, COALESCE(c.name, 'Removed Channel') as channelName,
+          d.alert_id as alertId, d.dedup_key as dedupKey, d.status, d.http_status as httpStatus,
+          d.error_message as errorMessage, d.delivered_at as deliveredAt
+         FROM alert_deliveries d
+         LEFT JOIN alert_channels c ON d.channel_id = c.id
+         WHERE d.organization_id = ?
+         ORDER BY d.delivered_at DESC
+         LIMIT 50`
+      )
+      .all(orgId);
+    res.json({ items });
   });
 
   // ==========================================
@@ -1523,6 +2484,12 @@ export function createApiRouter() {
       .all(orgId);
 
     res.json({ volumeOverTime, bySensor, stunTrends, byProtocol, byApplication });
+  });
+
+  router.get('/analytics/anomalies', requireUserAuth, requireTenantAccess('viewer'), (req: AuthRequest, res) => {
+    const orgId = req.tenant!.organizationId;
+    const windowMinutes = Math.min(1440, Math.max(5, Number(req.query.windowMinutes || 120)));
+    res.json(buildMetadataAnomalyReportForOrg(orgId, windowMinutes));
   });
 
   router.get('/reports', requireUserAuth, requireTenantAccess('viewer'), (req: AuthRequest, res) => {
@@ -1677,6 +2644,13 @@ export function createApiRouter() {
 
     writeAuditLog(orgId, req.authUser!.id, req.authUser!.email, 'settings.updated', 'organization_settings', orgId, d);
     res.json({ ok: true });
+  });
+
+  router.post('/settings/retention/run', requireUserAuth, requireTenantAccess('admin'), (req: AuthRequest, res) => {
+    const orgId = req.tenant!.organizationId;
+    const summary = executeRetentionPruneForOrg(orgId);
+    writeAuditLog(orgId, req.authUser!.id, req.authUser!.email, 'retention.pruned', 'retention_policies', orgId, summary);
+    res.json({ ok: true, ...summary });
   });
 
   router.get('/members', requireUserAuth, requireTenantAccess('viewer'), (req: AuthRequest, res) => {

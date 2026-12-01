@@ -18,6 +18,7 @@ export interface IpIntelRecord {
   orgName: string | null;
   countryCode: string | null;
   countryName: string | null;
+  region?: string | null;
   city: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -50,6 +51,67 @@ function consumeRateToken(): boolean {
   return true;
 }
 
+export function parseGeoProviderPayload(
+  provider: 'ipwho.is' | 'ip-api.com' | 'ipapi.co',
+  data: any
+): (Partial<IpIntelRecord> & { providerSource: string }) | null {
+  if (!data || typeof data !== 'object') return null;
+
+  if (provider === 'ipwho.is') {
+    if (data.success !== false && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+      return {
+        asn: data.connection?.asn ? `AS${data.connection.asn}` : null,
+        isp: data.connection?.isp || null,
+        orgName: data.connection?.org || data.connection?.isp || null,
+        countryCode: data.country_code || null,
+        countryName: data.country || null,
+        region: data.region || null,
+        city: data.city || null,
+        latitude: data.latitude,
+        longitude: data.longitude,
+        providerSource: 'ipwho.is',
+      };
+    }
+    return null;
+  }
+
+  if (provider === 'ip-api.com') {
+    if (data.status === 'success' && typeof data.lat === 'number' && typeof data.lon === 'number') {
+      const asnMatch = typeof data.as === 'string' ? data.as.match(/^(AS\d+)/i) : null;
+      return {
+        asn: asnMatch ? asnMatch[1].toUpperCase() : data.as || null,
+        isp: data.isp || null,
+        orgName: data.org || data.isp || null,
+        countryCode: data.countryCode || null,
+        countryName: data.country || null,
+        region: data.regionName || null,
+        city: data.city || null,
+        latitude: data.lat,
+        longitude: data.lon,
+        providerSource: 'ip-api.com',
+      };
+    }
+    return null;
+  }
+
+  if (!data.error && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+    const rawAsn = typeof data.asn === 'string' ? data.asn.trim().toUpperCase() : null;
+    return {
+      asn: rawAsn ? (rawAsn.startsWith('AS') ? rawAsn : `AS${rawAsn}`) : null,
+      isp: data.org || null,
+      orgName: data.org || null,
+      countryCode: data.country_code || null,
+      countryName: data.country_name || null,
+      region: data.region || null,
+      city: data.city || null,
+      latitude: data.latitude,
+      longitude: data.longitude,
+      providerSource: 'ipapi.co',
+    };
+  }
+  return null;
+}
+
 async function fetchExternalGeoIp(ip: string): Promise<Partial<IpIntelRecord> & { providerSource: string }> {
   // Primary provider: ipwho.is (HTTPS, no API key required for low volume)
   try {
@@ -61,20 +123,8 @@ async function fetchExternalGeoIp(ip: string): Promise<Partial<IpIntelRecord> & 
     });
     clearTimeout(timer);
     if (res.ok) {
-      const data = (await res.json()) as any;
-      if (data && data.success !== false && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
-        return {
-          asn: data.connection?.asn ? `AS${data.connection.asn}` : null,
-          isp: data.connection?.isp || null,
-          orgName: data.connection?.org || data.connection?.isp || null,
-          countryCode: data.country_code || null,
-          countryName: data.country || null,
-          city: data.city || null,
-          latitude: data.latitude,
-          longitude: data.longitude,
-          providerSource: 'ipwho.is',
-        };
-      }
+      const parsed = parseGeoProviderPayload('ipwho.is', await res.json());
+      if (parsed) return parsed;
     }
   } catch {
     // Fall through to secondary provider
@@ -85,26 +135,13 @@ async function fetchExternalGeoIp(ip: string): Promise<Partial<IpIntelRecord> & 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
     const res = await fetch(
-      `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,countryCode,city,lat,lon,isp,org,as`,
+      `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,countryCode,regionName,city,lat,lon,isp,org,as`,
       { signal: controller.signal }
     );
     clearTimeout(timer);
     if (res.ok) {
-      const data = (await res.json()) as any;
-      if (data && data.status === 'success' && typeof data.lat === 'number' && typeof data.lon === 'number') {
-        const asnMatch = typeof data.as === 'string' ? data.as.match(/^(AS\d+)/i) : null;
-        return {
-          asn: asnMatch ? asnMatch[1].toUpperCase() : data.as || null,
-          isp: data.isp || null,
-          orgName: data.org || data.isp || null,
-          countryCode: data.countryCode || null,
-          countryName: data.country || null,
-          city: data.city || null,
-          latitude: data.lat,
-          longitude: data.lon,
-          providerSource: 'ip-api.com',
-        };
-      }
+      const parsed = parseGeoProviderPayload('ip-api.com', await res.json());
+      if (parsed) return parsed;
     }
   } catch {
     // Fall through to tertiary provider
@@ -120,21 +157,8 @@ async function fetchExternalGeoIp(ip: string): Promise<Partial<IpIntelRecord> & 
     });
     clearTimeout(timer);
     if (res.ok) {
-      const data = (await res.json()) as any;
-      if (data && !data.error && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
-        const rawAsn = typeof data.asn === 'string' ? data.asn.trim().toUpperCase() : null;
-        return {
-          asn: rawAsn ? (rawAsn.startsWith('AS') ? rawAsn : `AS${rawAsn}`) : null,
-          isp: data.org || null,
-          orgName: data.org || null,
-          countryCode: data.country_code || null,
-          countryName: data.country_name || null,
-          city: data.city || null,
-          latitude: data.latitude,
-          longitude: data.longitude,
-          providerSource: 'ipapi.co',
-        };
-      }
+      const parsed = parseGeoProviderPayload('ipapi.co', await res.json());
+      if (parsed) return parsed;
     }
   } catch {
     // External lookup unavailable
@@ -146,6 +170,7 @@ async function fetchExternalGeoIp(ip: string): Promise<Partial<IpIntelRecord> & 
     orgName: null,
     countryCode: null,
     countryName: null,
+    region: null,
     city: null,
     latitude: null,
     longitude: null,
@@ -179,6 +204,7 @@ export async function resolvePublicIpIntelligence(
       orgName: 'Private / Reserved Network',
       countryCode: null,
       countryName: null,
+      region: null,
       city: null,
       latitude: null,
       longitude: null,
@@ -215,6 +241,7 @@ export async function resolvePublicIpIntelligence(
             orgName: null,
             countryCode: null,
             countryName: null,
+            region: null,
             city: null,
             latitude: null,
             longitude: null,
@@ -234,6 +261,7 @@ export async function resolvePublicIpIntelligence(
         orgName: geo.orgName ?? null,
         countryCode: geo.countryCode ?? null,
         countryName: geo.countryName ?? null,
+        region: geo.region ?? null,
         city: geo.city ?? null,
         latitude: geo.latitude ?? null,
         longitude: geo.longitude ?? null,

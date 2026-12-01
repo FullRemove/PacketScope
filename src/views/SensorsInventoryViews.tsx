@@ -1,13 +1,44 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, Pause, Play, Plus, RefreshCw, ShieldAlert, Trash2, Copy, Check, Upload } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { apiClient, formatRelativeTime, formatTimestamp, stripCidr } from '../lib/api';
 import type { SensorRecord } from '../types/packetscope';
 import { useI18n } from '../i18n/I18nContext';
+import { evaluateSensorHealth, type BpfPresetDefinition } from '../intelligence/bpfPresets';
+
+function bufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
 
 export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
   const { t } = useI18n();
   const [sensors, setSensors] = useState<SensorRecord[]>([]);
   const [networks, setNetworks] = useState<any[]>([]);
+  const [bpfPresets, setBpfPresets] = useState<BpfPresetDefinition[]>([]);
+  const [bpfSensorId, setBpfSensorId] = useState('');
+  const [bpfPresetName, setBpfPresetName] = useState('all-metadata');
+  const [bpfFilterInput, setBpfFilterInput] = useState('ip or ip6');
+  const [savingBpf, setSavingBpf] = useState(false);
+  const [bpfSavedMsg, setBpfSavedMsg] = useState<string | null>(null);
+
   const [name, setName] = useState('');
   const [networkId, setNetworkId] = useState('');
   const [issuedToken, setIssuedToken] = useState<{ sensorName: string; rawToken: string } | null>(null);
@@ -18,18 +49,29 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [importSensorId, setImportSensorId] = useState('');
+  const [importFormat, setImportFormat] = useState<'auto' | 'pcap' | 'pcapng' | 'suricata' | 'zeek' | 'queue'>('auto');
   const [importing, setImporting] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
-    const [sRes, invRes] = await Promise.all([
+    const [sRes, invRes, bpfRes] = await Promise.all([
       apiClient.request('/api/sensors'),
       apiClient.request('/api/inventory'),
+      apiClient.request<{ presets: BpfPresetDefinition[] }>('/api/bpf-presets').catch(() => ({ presets: [] })),
     ]);
-    const list = sRes.items || [];
+    const list: SensorRecord[] = sRes.items || [];
     setSensors(list);
     setNetworks(invRes.networks || []);
+    setBpfPresets(bpfRes.presets || []);
     setImportSensorId((prev) => prev || list.find((s: SensorRecord) => !s.revokedAt)?.id || '');
+    setBpfSensorId((prev) => {
+      const chosen = list.find((s) => s.id === prev) || list[0];
+      if (chosen && !prev) {
+        setBpfPresetName(chosen.bpfPresetName || 'all-metadata');
+        setBpfFilterInput(chosen.bpfFilter || 'ip or ip6');
+      }
+      return chosen?.id || '';
+    });
   }, []);
 
   useEffect(() => {
@@ -109,7 +151,46 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
     }
   };
 
-  const handleImportQueue = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSelectBpfSensor = (nextId: string) => {
+    setBpfSensorId(nextId);
+    setBpfSavedMsg(null);
+    const target = sensors.find((s) => s.id === nextId);
+    if (target) {
+      setBpfPresetName(target.bpfPresetName || 'all-metadata');
+      setBpfFilterInput(target.bpfFilter || 'ip or ip6');
+    }
+  };
+
+  const handleSelectBpfPreset = (presetId: string) => {
+    setBpfPresetName(presetId);
+    const found = bpfPresets.find((p) => p.id === presetId);
+    if (found) setBpfFilterInput(found.filter);
+  };
+
+  const handleSaveBpf = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bpfSensorId) return;
+    setError(null);
+    setBpfSavedMsg(null);
+    setSavingBpf(true);
+    try {
+      const res = await apiClient.request(`/api/sensors/${bpfSensorId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          bpfPresetName,
+          bpfFilter: bpfFilterInput.trim() || 'ip or ip6',
+        }),
+      });
+      setBpfSavedMsg(`${res.bpfPresetName} · ${res.bpfFilter}`);
+      await loadData();
+    } catch (err: any) {
+      setError(err.message || 'Failed to update BPF profile');
+    } finally {
+      setSavingBpf(false);
+    }
+  };
+
+  const handleImportCaptureFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
@@ -122,44 +203,67 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
     setImportStatus(null);
     setImporting(true);
     try {
-      const text = (await file.text()).replace(/^\uFEFF/, '');
-      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      const events: any[] = [];
-      for (const line of lines) {
-        const clean = line.replace(/^\uFEFF/, '');
-        try {
-          const obj = JSON.parse(clean);
-          if (obj && obj.srcIp && obj.dstIp && obj.observedAt) {
-            events.push(obj);
+      const lower = file.name.toLowerCase();
+      if (importFormat === 'queue' || (importFormat === 'auto' && lower.endsWith('.jsonl'))) {
+        const text = (await file.text()).replace(/^\uFEFF/, '');
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const events: any[] = [];
+        for (const line of lines) {
+          const clean = line.replace(/^\uFEFF/, '');
+          try {
+            const obj = JSON.parse(clean);
+            if (obj && obj.srcIp && obj.dstIp && obj.observedAt) {
+              events.push(obj);
+            }
+          } catch {
+            // skip malformed line
           }
-        } catch {
-          // skip malformed line
         }
-      }
-      if (events.length === 0) {
-        throw new Error('No valid packet metadata records found in selected queue.jsonl file.');
-      }
+        if (events.length === 0) {
+          throw new Error('No valid packet metadata records found in selected queue.jsonl file.');
+        }
 
-      let totalAccepted = 0;
-      let totalDuplicates = 0;
-      let totalRejected = 0;
-      for (let i = 0; i < events.length; i += 500) {
-        const chunk = events.slice(i, i + 500);
-        const res = await apiClient.request(`/api/sensors/${importSensorId}/import-queue`, {
+        let totalAccepted = 0;
+        let totalDuplicates = 0;
+        let totalRejected = 0;
+        for (let i = 0; i < events.length; i += 500) {
+          const chunk = events.slice(i, i + 500);
+          const res = await apiClient.request(`/api/sensors/${importSensorId}/import-queue`, {
+            method: 'POST',
+            body: JSON.stringify({ events: chunk }),
+          });
+          totalAccepted += res.accepted || 0;
+          totalDuplicates += res.duplicates || 0;
+          totalRejected += res.rejected || 0;
+        }
+
+        setImportStatus(
+          `${file.name} (queue): ${totalAccepted.toLocaleString()} accepted / ${totalDuplicates.toLocaleString()} dup / ${totalRejected.toLocaleString()} rejected`
+        );
+      } else {
+        const buf = await file.arrayBuffer();
+        const contentBase64 = bufferToBase64(buf);
+        const res = await apiClient.request<{
+          formatDetected: string;
+          parsedCount: number;
+          accepted: number;
+          duplicates: number;
+          alertsTriggered: number;
+        }>(`/api/sensors/${importSensorId}/import-file`, {
           method: 'POST',
-          body: JSON.stringify({ events: chunk }),
+          body: JSON.stringify({
+            fileName: file.name,
+            format: importFormat,
+            contentBase64,
+          }),
         });
-        totalAccepted += res.accepted || 0;
-        totalDuplicates += res.duplicates || 0;
-        totalRejected += res.rejected || 0;
+        setImportStatus(
+          `${file.name} (${res.formatDetected}): ${res.accepted.toLocaleString()} accepted · ${res.parsedCount.toLocaleString()} parsed · ${res.alertsTriggered} alerts`
+        );
       }
-
-      setImportStatus(
-        `${file.name}: ${totalAccepted.toLocaleString()} / ${totalDuplicates.toLocaleString()} / ${totalRejected.toLocaleString()}`
-      );
       await loadData();
     } catch (err: any) {
-      setError(err.message || 'Failed to import agent queue file');
+      setError(err.message || 'Failed to import capture file');
     } finally {
       setImporting(false);
     }
@@ -183,19 +287,19 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="ps-page-header">
         <div>
-          <h2 className="font-display text-xl font-semibold text-white tracking-tight">{t('sensorsTitle')}</h2>
-          <p className="text-xs text-slate-400 mt-1">
+          <h2 className="ps-page-title">{t('sensorsTitle')}</h2>
+          <p className="ps-page-subtitle">
             {t('sensorsSubtitle')}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void handleDownload('/api/agent/download/script', 'PacketScope-Agent.ps1')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#0D1526] hover:bg-slate-800 border border-slate-800 text-slate-200 whitespace-nowrap shrink-0"
+            className="ps-btn-secondary"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{t('sensorsDownloadAgent')}</span>
@@ -203,8 +307,20 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
           </button>
           <button
             type="button"
+            onClick={() =>
+              void handleDownload('/api/agent/download/linux-script', 'PacketScope-Linux-Agent.sh')
+            }
+            data-testid="download-linux-agent-btn"
+            className="ps-btn-secondary text-emerald-300"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{t('sensorsDownloadLinuxAgent')}</span>
+            <span dir="ltr" className="font-mono text-[11px] opacity-75">(.sh)</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void handleDownload('/api/agent/download/installer', 'Install-PacketScopeAgent.ps1')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white whitespace-nowrap shrink-0"
+            className="ps-btn-primary"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{t('sensorsDownloadInstaller')}</span>
@@ -224,8 +340,8 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
       )}
 
       {/* Register Sensor Form */}
-      <form onSubmit={handleRegister} className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80 space-y-3">
-        <h3 className="font-display text-sm font-semibold text-white">{t('sensorsRegTitle')}</h3>
+      <form onSubmit={handleRegister} className="ps-panel p-5 space-y-3">
+        <h3 className="ps-section-title">{t('sensorsRegTitle')}</h3>
         {error && <p className="text-xs text-red-400">{error}</p>}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <div className="md:col-span-5">
@@ -237,7 +353,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t('sensorsNamePlaceholder')}
-              className="w-full px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+              className="ps-input w-full px-3 py-2"
             />
           </div>
           <div className="md:col-span-4">
@@ -246,7 +362,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
               id="sensor-network-select"
               value={networkId}
               onChange={(e) => setNetworkId(e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-blue-500"
+              className="ps-select w-full px-3 py-2"
             >
               <option value="">{t('sensorsDefaultNetwork')}</option>
               {networks.map((n) => (
@@ -258,7 +374,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
             <button
               type="submit"
               disabled={loading}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white whitespace-nowrap shrink-0"
+              className="ps-btn-primary w-full"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>{loading ? t('sensorsRegisteringBtn') : t('sensorsRegisterBtn')}</span>
@@ -272,7 +388,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
         <div className="p-5 rounded-xl bg-[#0A1628] border border-blue-500/40 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="font-display text-sm font-semibold text-white">
+              <h3 className="ps-section-title">
                 {t('sensorsTokenIssuedTitle', { name: issuedToken.sensorName })}
               </h3>
               <p className="text-xs text-slate-300 mt-0.5">
@@ -282,18 +398,18 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
             <button
               type="button"
               onClick={() => setIssuedToken(null)}
-              className="text-xs text-slate-400 hover:text-white"
+              className="text-xs text-slate-400 hover:text-white rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             >
               {t('commonDismiss')}
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg bg-[#070B14] border border-slate-800">
+          <div className="ps-panel-muted flex flex-wrap items-center gap-2 p-3">
             <code className="font-mono text-xs text-emerald-400 break-all flex-1" dir="ltr">{issuedToken.rawToken}</code>
             <button
               type="button"
               onClick={() => void copyText(issuedToken.rawToken)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs rounded-md bg-slate-800 hover:bg-slate-700 text-white whitespace-nowrap shrink-0"
+              className="ps-btn-secondary px-3 py-1.5"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copied ? t('sensorsCopied') : t('sensorsCopyToken')}</span>
@@ -316,13 +432,13 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                         'cmd'
                       )
                     }
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] rounded-md bg-slate-800 hover:bg-slate-700 text-white whitespace-nowrap shrink-0"
+                    className="ps-btn-secondary px-2.5 py-1 text-[11px]"
                   >
                     {copiedCmd ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                     <span>{copiedCmd ? t('sensorsCopiedCmd') : t('sensorsCopyCmd')}</span>
                   </button>
                 </div>
-                <pre dir="ltr" className="p-3 rounded-lg bg-[#070B14] border border-slate-800 font-mono text-[11px] text-slate-300 overflow-x-auto select-all text-left">
+                <pre dir="ltr" className="ps-panel-muted p-3 font-mono text-[11px] text-slate-300 overflow-x-auto select-all text-left">
                   {`powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\\Downloads\\Install-PacketScopeAgent.ps1" -ServerUrl "https://YOUR-DEPLOYED-PACKETSCOPE-URL" -SensorToken "${issuedToken.rawToken}" -StartNow`}
                 </pre>
               </>
@@ -333,13 +449,13 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                   <button
                     type="button"
                     onClick={() => void copyText(buildOneLineCommand(issuedToken.rawToken), 'cmd')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] rounded-md bg-slate-800 hover:bg-slate-700 text-white whitespace-nowrap shrink-0"
+                    className="ps-btn-secondary px-2.5 py-1 text-[11px]"
                   >
                     {copiedCmd ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                     <span>{copiedCmd ? t('sensorsCopiedCmd') : t('sensorsCopyCmd')}</span>
                   </button>
                 </div>
-                <pre dir="ltr" className="p-3 rounded-lg bg-[#070B14] border border-slate-800 font-mono text-[11px] text-slate-300 overflow-x-auto select-all text-left">
+                <pre dir="ltr" className="ps-panel-muted p-3 font-mono text-[11px] text-slate-300 overflow-x-auto select-all text-left">
                   {buildOneLineCommand(issuedToken.rawToken)}
                 </pre>
                 <p className="text-[11px] text-slate-400">
@@ -350,22 +466,30 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                 </p>
               </>
             )}
+
+            <div className="pt-2 border-t border-[var(--ps-border-subtle)] space-y-1.5">
+              <p className="font-medium text-emerald-300">{t('sensorsLinuxCmdLabel')}</p>
+              <pre dir="ltr" className="ps-panel-muted p-3 font-mono text-[11px] text-slate-300 overflow-x-auto select-all text-left">
+                {`chmod +x PacketScope-Linux-Agent.sh && sudo ./PacketScope-Linux-Agent.sh --server-url "${isPreviewProxy ? 'https://YOUR-DEPLOYED-PACKETSCOPE-URL' : serverOrigin}" --token "${issuedToken.rawToken}"`}
+              </pre>
+            </div>
           </div>
         </div>
       )}
 
       {/* Registered Sensors Table */}
-      <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80 overflow-x-auto">
-        <h3 className="font-display text-sm font-semibold text-white mb-3">
+      <div className="ps-panel p-5 overflow-x-auto">
+        <h3 className="ps-section-title mb-3">
           {t('sensorsTableTitle', { count: sensors.length })}
         </h3>
         <table className="w-full text-start text-xs border-collapse">
           <thead>
-            <tr className="border-b border-slate-800 text-slate-400">
+            <tr className="ps-table-head">
               <th className="py-2.5 pe-3 font-medium text-start">{t('sensorsColSensor')}</th>
               <th className="py-2.5 px-3 font-medium text-start">{t('sensorsColStatus')}</th>
               <th className="py-2.5 px-3 font-medium text-start">{t('sensorsColIfcHost')}</th>
-              <th className="py-2.5 px-3 font-medium text-start">{t('sensorsColTokenPrefix')}</th>
+              <th className="py-2.5 px-3 font-medium text-start">{t('sensorsHealthCol')}</th>
+              <th className="py-2.5 px-3 font-medium text-start">{t('sensorsBpfCol')}</th>
               <th className="py-2.5 px-3 font-medium text-end">{t('sensorsColObservedAccepted')}</th>
               <th className="py-2.5 px-3 font-medium text-start">{t('sensorsColLastHeartbeat')}</th>
               <th className="py-2.5 px-3 font-medium text-start">{t('sensorsColLastError')}</th>
@@ -374,10 +498,12 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
           </thead>
           <tbody className="divide-y divide-slate-800/60">
             {sensors.length === 0 ? (
-              <tr><td colSpan={8} className="py-8 text-center text-slate-500">{t('sensorsNoneTable')}</td></tr>
+              <tr><td colSpan={9} className="py-8 text-center text-slate-500">{t('sensorsNoneTable')}</td></tr>
             ) : (
-              sensors.map((s) => (
-                <tr key={s.id} className="hover:bg-slate-800/30">
+              sensors.map((s) => {
+                const health = evaluateSensorHealth(s);
+                return (
+                <tr key={s.id} className="ps-tr">
                   <td className="py-2.5 pe-3">
                     {renameId === s.id ? (
                       <div className="flex items-center gap-1.5">
@@ -385,10 +511,10 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                           type="text"
                           value={renameValue}
                           onChange={(e) => setRenameValue(e.target.value)}
-                          className="px-2 py-1 text-xs bg-[#070B14] border border-slate-700 rounded text-white"
+                          className="ps-input px-2 py-1"
                         />
-                        <button type="button" onClick={() => void handleSaveRename(s.id)} className="text-emerald-400">{t('commonSave')}</button>
-                        <button type="button" onClick={() => setRenameId(null)} className="text-slate-400">{t('commonCancel')}</button>
+                        <button type="button" onClick={() => void handleSaveRename(s.id)} className="text-emerald-400 hover:text-emerald-300 font-medium">{t('commonSave')}</button>
+                        <button type="button" onClick={() => setRenameId(null)} className="text-slate-400 hover:text-slate-200">{t('commonCancel')}</button>
                       </div>
                     ) : (
                       <div>
@@ -398,11 +524,11 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                             setRenameId(s.id);
                             setRenameValue(s.name);
                           }}
-                          className="font-medium text-white hover:text-blue-400 text-start"
+                          className="font-medium text-white hover:text-blue-400 text-start rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                         >
                           {s.name}
                         </button>
-                        <p className="text-[11px] text-slate-500">{s.networkName || t('sensorsDefaultNetwork')}</p>
+                        <p className="text-[11px] text-slate-500">{s.networkName || t('sensorsDefaultNetwork')} · <span className="font-mono" dir="ltr">{s.tokenPrefix}...</span></p>
                       </div>
                     )}
                   </td>
@@ -424,17 +550,35 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                     </span>
                   </td>
                   <td className="py-2.5 px-3 text-slate-300">
-                    <div className="truncate max-w-[180px]">{s.activeInterface || t('sensorsNotReporting')}</div>
+                    <div className="truncate max-w-[160px]">{s.activeInterface || t('sensorsNotReporting')}</div>
                     <div className="text-[11px] text-slate-500 font-mono" dir="ltr">{s.hostname || '—'}</div>
                   </td>
-                  <td className="py-2.5 px-3 font-mono text-slate-400" dir="ltr">{s.tokenPrefix}...</td>
+                  <td className="py-2.5 px-3 text-[11px] font-mono tabular-nums whitespace-nowrap" dir="ltr">
+                    <div className="text-slate-300">
+                      {s.cpuPct != null ? `CPU ${Math.round(s.cpuPct)}%` : 'CPU —'} ·{' '}
+                      {s.ringBufferPct != null ? `Ring ${Math.round(s.ringBufferPct)}%` : 'Ring —'}
+                    </div>
+                    <div className={health.hasHighDropRate || health.hasClockSkew ? 'text-amber-400' : 'text-slate-500'}>
+                      Drop {health.dropRatePct}% ({s.packetsDropped ?? 0})
+                      {s.clockOffsetMs != null ? ` · Δt ${s.clockOffsetMs}ms` : ''}
+                    </div>
+                    {health.hasClockSkew && (
+                      <div className="text-amber-400 inline-flex items-center gap-1 mt-0.5">
+                        <AlertTriangle className="w-3 h-3" />
+                        <span>{t('sensorsClockSkewWarn')}</span>
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-2.5 px-3 font-mono text-[11px] text-cyan-300 max-w-[150px] truncate" dir="ltr" title={s.bpfFilter || 'ip or ip6'}>
+                    {s.bpfPresetName || 'all-metadata'}
+                  </td>
                   <td className="py-2.5 px-3 font-mono tabular-nums text-end text-slate-200" dir="ltr">
                     {s.packetsObserved.toLocaleString()} / {s.recordsAccepted.toLocaleString()}
                   </td>
                   <td className="py-2.5 px-3 font-mono tabular-nums text-slate-400 whitespace-nowrap" dir="ltr">
                     {s.lastHeartbeatAt ? formatRelativeTime(s.lastHeartbeatAt) : t('commonNever')}
                   </td>
-                  <td className="py-2.5 px-3 text-red-400 max-w-[180px] truncate">{s.lastError || '—'}</td>
+                  <td className="py-2.5 px-3 text-red-400 max-w-[160px] truncate">{s.lastError || '—'}</td>
                   <td className="py-2.5 ps-3 text-end">
                     <div className="inline-flex items-center gap-1.5">
                       <button
@@ -442,7 +586,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                         onClick={() => void handleAction(s, s.status === 'paused' ? 'resume' : 'pause')}
                         aria-label={`${s.status === 'paused' ? t('sensorsActionResume') : t('sensorsActionPause')} ${s.name}`}
                         title={s.status === 'paused' ? t('sensorsActionResume') : t('sensorsActionPause')}
-                        className="p-1.5 rounded bg-[#070B14] border border-slate-800 text-slate-300 hover:text-white"
+                        className="ps-btn-icon"
                       >
                         {s.status === 'paused' ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                       </button>
@@ -451,7 +595,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                         onClick={() => void handleRotate(s)}
                         aria-label={`${t('sensorsActionRotate')} ${s.name}`}
                         title={t('sensorsActionRotate')}
-                        className="p-1.5 rounded bg-[#070B14] border border-slate-800 text-slate-300 hover:text-blue-400"
+                        className="ps-btn-icon hover:text-blue-400"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                       </button>
@@ -460,7 +604,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                         onClick={() => void handleAction(s, 'revoke')}
                         aria-label={`${t('sensorsActionRevoke')} ${s.name}`}
                         title={t('sensorsActionRevoke')}
-                        className="p-1.5 rounded bg-[#070B14] border border-slate-800 text-slate-300 hover:text-amber-400"
+                        className="ps-btn-icon hover:text-amber-400"
                       >
                         <ShieldAlert className="w-3.5 h-3.5" />
                       </button>
@@ -469,33 +613,110 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                         onClick={() => void handleDelete(s)}
                         aria-label={`${t('sensorsActionDelete')} ${s.name}`}
                         title={t('sensorsActionDelete')}
-                        className="p-1.5 rounded bg-[#070B14] border border-slate-800 text-slate-300 hover:text-red-400"
+                        className="ps-btn-icon hover:text-red-400"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
       </div>
 
-      {/* Offline Queue File Import (supports C:\ProgramData\PacketScope\queue.jsonl) */}
-      <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80 space-y-3">
+      {/* Remote BPF Capture Profiles */}
+      {sensors.length > 0 && (
+        <form onSubmit={handleSaveBpf} className="ps-panel p-5 space-y-3" data-testid="sensors-bpf-profiles">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="ps-section-title flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-blue-400" />
+                <span>{t('sensorsBpfTitle')}</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {bpfPresets.find((p) => p.id === bpfPresetName)?.description || ''}
+              </p>
+            </div>
+            {bpfSensorId && (
+              <button
+                type="button"
+                onClick={() => void handleDownload(`/api/sensors/${bpfSensorId}/bpf-config`, `packetscope-${bpfSensorId}.bpf`)}
+                className="ps-btn-secondary"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{t('sensorsBpfDownloadBtn')}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+            <div className="md:col-span-3">
+              <label htmlFor="bpf-sensor-select" className="block text-xs text-slate-400 mb-1">{t('colSensor')}</label>
+              <select
+                id="bpf-sensor-select"
+                value={bpfSensorId}
+                onChange={(e) => handleSelectBpfSensor(e.target.value)}
+                className="ps-select w-full px-3 py-2"
+              >
+                {sensors.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="md:col-span-4">
+              <label htmlFor="bpf-preset-select" className="block text-xs text-slate-400 mb-1">{t('sensorsBpfPresetLabel')}</label>
+              <select
+                id="bpf-preset-select"
+                value={bpfPresetName}
+                onChange={(e) => handleSelectBpfPreset(e.target.value)}
+                className="ps-select w-full px-3 py-2"
+              >
+                {bpfPresets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} (-{p.estimatedReductionPct}%)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="md:col-span-3">
+              <label htmlFor="bpf-filter-input" className="block text-xs text-slate-400 mb-1">BPF Filter</label>
+              <input
+                id="bpf-filter-input"
+                type="text"
+                dir="ltr"
+                value={bpfFilterInput}
+                onChange={(e) => setBpfFilterInput(e.target.value)}
+                placeholder={t('sensorsBpfCustomPlaceholder')}
+                className="ps-input w-full px-3 py-2 font-mono"
+              />
+            </div>
+
+            <div className="md:col-span-2 flex items-end">
+              <button type="submit" disabled={savingBpf || !bpfSensorId} className="ps-btn-primary w-full">
+                {t('sensorsBpfSaveBtn')}
+              </button>
+            </div>
+          </div>
+          {bpfSavedMsg && <p className="text-xs text-emerald-400 font-mono" dir="ltr">{bpfSavedMsg}</p>}
+        </form>
+      )}
+
+      {/* Header-Only Multi-Format Capture & Queue Importer */}
+      <div className="ps-panel p-5 space-y-3" data-testid="sensors-capture-importer">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-display text-sm font-semibold text-white">{t('sensorsQueueTitle')}</h3>
+            <h3 className="ps-section-title">{t('sensorsCaptureImportTitle')}</h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              {t('sensorsQueueDesc')}
-            </p>
-            <p className="text-[11px] text-slate-500 mt-1">
-              {t('sensorsQueueHiddenNote')}
+              {t('sensorsCaptureImportDesc')}
             </p>
             <div
               dir="ltr"
-              className="mt-1.5 px-2.5 py-1.5 rounded-md bg-[#070B14] border border-slate-800 font-mono text-[11px] text-slate-300 overflow-x-auto select-all"
+              className="ps-panel-muted mt-2 px-2.5 py-1.5 font-mono text-[11px] text-slate-300 overflow-x-auto select-all"
             >
               Copy-Item &quot;$env:ProgramData\PacketScope\queue.jsonl&quot; &quot;$env:USERPROFILE\Desktop\queue.jsonl&quot;
             </div>
@@ -505,7 +726,7 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
               aria-label={t('sensorsQueueSelectSensor')}
               value={importSensorId}
               onChange={(e) => setImportSensorId(e.target.value)}
-              className="px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-blue-500"
+              className="ps-select px-3 py-2"
             >
               <option value="">{t('sensorsQueueSelectSensor')}</option>
               {sensors
@@ -513,6 +734,19 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
                 .map((s) => (
                   <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
+            </select>
+            <select
+              aria-label="Capture Format"
+              value={importFormat}
+              onChange={(e) => setImportFormat(e.target.value as any)}
+              className="ps-select px-3 py-2"
+            >
+              <option value="auto">{t('sensorsCaptureFormatAuto')}</option>
+              <option value="pcap">PCAP (.pcap)</option>
+              <option value="pcapng">PCAPNG (.pcapng)</option>
+              <option value="suricata">Suricata eve.json</option>
+              <option value="zeek">Zeek .log</option>
+              <option value="queue">PacketScope queue.jsonl</option>
             </select>
             <label
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -522,12 +756,12 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
               }`}
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>{importing ? t('sensorsQueueImporting') : t('sensorsQueueBtn')}</span>
+              <span>{importing ? t('sensorsQueueImporting') : t('sensorsCaptureImportBtn')}</span>
               <input
                 type="file"
-                accept=".jsonl,.json,.txt"
+                accept=".pcap,.pcapng,.jsonl,.json,.log,.txt"
                 disabled={importing || !importSensorId}
-                onChange={(e) => void handleImportQueue(e)}
+                onChange={(e) => void handleImportCaptureFile(e)}
                 className="hidden"
               />
             </label>
@@ -538,9 +772,9 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
 
       {/* Deployment & Visibility Architecture Guide */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs">
-        <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80 space-y-2.5">
-          <h3 className="font-display text-sm font-semibold text-white">{t('sensorsReqTitle')}</h3>
-          <ol className="list-decimal list-inside space-y-1.5 text-slate-300">
+        <div className="ps-panel p-5 space-y-2.5">
+          <h3 className="ps-section-title">{t('sensorsReqTitle')}</h3>
+          <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
             <li>{t('sensorsReq1')}</li>
             <li>{t('sensorsReq2')}</li>
             <li>{t('sensorsReq3')}</li>
@@ -548,8 +782,8 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
           </ol>
         </div>
 
-        <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80 space-y-2.5">
-          <h3 className="font-display text-sm font-semibold text-white">{t('sensorsScopeTitle')}</h3>
+        <div className="ps-panel p-5 space-y-2.5">
+          <h3 className="ps-section-title">{t('sensorsScopeTitle')}</h3>
           <p className="text-slate-300 leading-relaxed">
             {t('sensorsScopeDesc')}
           </p>
@@ -558,13 +792,23 @@ export function SensorsView({ refreshSignal }: { refreshSignal: number }) {
             <li>{t('sensorsScopeGw')}</li>
             <li>{t('sensorsScopeAp')}</li>
           </ul>
+          <div className="pt-2 border-t border-[var(--ps-border-subtle)]">
+            <p className="font-medium text-emerald-300">{t('sensorsLinuxReqTitle')}</p>
+            <p className="text-slate-400 mt-1 leading-relaxed">{t('sensorsLinuxReqDesc')}</p>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-export function NetworkInventoryView({ refreshSignal }: { refreshSignal: number }) {
+export function NetworkInventoryView({
+  refreshSignal,
+  onInspectIp,
+}: {
+  refreshSignal: number;
+  onInspectIp?: (ip: string) => void;
+}) {
   const { t } = useI18n();
   const [networks, setNetworks] = useState<any[]>([]);
   const [interfaces, setInterfaces] = useState<any[]>([]);
@@ -610,14 +854,16 @@ export function NetworkInventoryView({ refreshSignal }: { refreshSignal: number 
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-xl font-semibold text-white tracking-tight">{t('invTitle')}</h2>
-        <p className="text-xs text-slate-400 mt-1">
-          {t('invSubtitle')}
-        </p>
+      <div className="ps-page-header">
+        <div>
+          <h2 className="ps-page-title">{t('invTitle')}</h2>
+          <p className="ps-page-subtitle">
+            {t('invSubtitle')}
+          </p>
+        </div>
       </div>
 
-      <form onSubmit={handleCreateNetwork} className="p-4 rounded-xl bg-[#0D1526] border border-slate-800/80 grid grid-cols-1 md:grid-cols-4 gap-3">
+      <form onSubmit={handleCreateNetwork} className="ps-panel p-4 grid grid-cols-1 md:grid-cols-4 gap-3">
         <input
           type="text"
           required
@@ -625,7 +871,7 @@ export function NetworkInventoryView({ refreshSignal }: { refreshSignal: number 
           value={netName}
           onChange={(e) => setNetName(e.target.value)}
           placeholder={t('invNamePlaceholder')}
-          className="px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500"
+          className="ps-input px-3 py-2"
         />
         <input
           type="text"
@@ -634,56 +880,56 @@ export function NetworkInventoryView({ refreshSignal }: { refreshSignal: number 
           value={netCidr}
           onChange={(e) => setNetCidr(e.target.value)}
           placeholder={t('invCidrPlaceholder')}
-          className="px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500"
+          className="ps-input px-3 py-2 font-mono"
         />
         <select
           aria-label={t('invColTopology')}
           value={mode}
           onChange={(e) => setMode(e.target.value as any)}
-          className="px-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-slate-200"
+          className="ps-select px-3 py-2"
         >
           <option value="host-interface">{t('invModeHost')}</option>
           <option value="mirror-port">{t('invModeMirror')}</option>
           <option value="gateway">{t('invModeGateway')}</option>
           <option value="access-point">{t('invModeAp')}</option>
         </select>
-        <button type="submit" className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white">
+        <button type="submit" className="ps-btn-primary">
           {t('invAddBtn')}
         </button>
       </form>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80 overflow-x-auto">
-          <h3 className="font-display text-sm font-semibold text-white mb-3">{t('invNetworksTitle')}</h3>
+        <div className="ps-panel p-5 overflow-x-auto">
+          <h3 className="ps-section-title mb-3">{t('invNetworksTitle')}</h3>
           <table className="w-full text-start text-xs border-collapse">
             <thead>
-              <tr className="border-b border-slate-800 text-slate-400">
-                <th className="py-2 pe-3 font-medium text-start">{t('invColName')}</th>
-                <th className="py-2 px-3 font-medium text-start">CIDR</th>
-                <th className="py-2 ps-3 font-medium text-start">{t('invColTopology')}</th>
+              <tr className="ps-table-head">
+                <th className="py-2.5 pe-3 font-medium text-start">{t('invColName')}</th>
+                <th className="py-2.5 px-3 font-medium text-start">CIDR</th>
+                <th className="py-2.5 ps-3 font-medium text-start">{t('invColTopology')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
               {networks.map((n) => (
-                <tr key={n.id}>
-                  <td className="py-2 pe-3 text-slate-200 font-medium">{n.name}</td>
-                  <td className="py-2 px-3 font-mono text-slate-400" dir="ltr">{n.cidr || t('invUnscoped')}</td>
-                  <td className="py-2 ps-3 font-mono text-blue-400">{modeLabel(n.deploymentMode)}</td>
+                <tr key={n.id} className="ps-tr">
+                  <td className="py-2.5 pe-3 text-slate-200 font-medium">{n.name}</td>
+                  <td className="py-2.5 px-3 font-mono text-slate-400" dir="ltr">{n.cidr || t('invUnscoped')}</td>
+                  <td className="py-2.5 ps-3 font-mono text-blue-400">{modeLabel(n.deploymentMode)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80 overflow-x-auto">
-          <h3 className="font-display text-sm font-semibold text-white mb-3">{t('invInterfacesTitle')}</h3>
+        <div className="ps-panel p-5 overflow-x-auto">
+          <h3 className="ps-section-title mb-3">{t('invInterfacesTitle')}</h3>
           <table className="w-full text-start text-xs border-collapse">
             <thead>
-              <tr className="border-b border-slate-800 text-slate-400">
-                <th className="py-2 pe-3 font-medium text-start">{t('colSensor')}</th>
-                <th className="py-2 px-3 font-medium text-start">{t('invColInterface')}</th>
-                <th className="py-2 px-3 font-medium text-start">IP</th>
-                <th className="py-2 ps-3 font-medium text-start">{t('invColState')}</th>
+              <tr className="ps-table-head">
+                <th className="py-2.5 pe-3 font-medium text-start">{t('colSensor')}</th>
+                <th className="py-2.5 px-3 font-medium text-start">{t('invColInterface')}</th>
+                <th className="py-2.5 px-3 font-medium text-start">IP</th>
+                <th className="py-2.5 ps-3 font-medium text-start">{t('invColState')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -691,11 +937,11 @@ export function NetworkInventoryView({ refreshSignal }: { refreshSignal: number 
                 <tr><td colSpan={4} className="py-6 text-center text-slate-500">{t('invNoInterfaces')}</td></tr>
               ) : (
                 interfaces.map((ifc) => (
-                  <tr key={ifc.id}>
-                    <td className="py-2 pe-3 text-slate-200">{ifc.sensorName}</td>
-                    <td className="py-2 px-3 text-slate-300 truncate max-w-[180px]">{ifc.interfaceName}</td>
-                    <td className="py-2 px-3 font-mono text-slate-400" dir="ltr">{stripCidr(ifc.ipAddress) || '—'}</td>
-                    <td className="py-2 ps-3 font-mono text-emerald-400">
+                  <tr key={ifc.id} className="ps-tr">
+                    <td className="py-2.5 pe-3 text-slate-200">{ifc.sensorName}</td>
+                    <td className="py-2.5 px-3 text-slate-300 truncate max-w-[180px]">{ifc.interfaceName}</td>
+                    <td className="py-2.5 px-3 font-mono text-slate-400" dir="ltr">{stripCidr(ifc.ipAddress) || '—'}</td>
+                    <td className="py-2.5 ps-3 font-mono text-emerald-400">
                       {ifc.isActive ? t('invStateActive') : t('invStateAvailable')}
                     </td>
                   </tr>
@@ -706,15 +952,15 @@ export function NetworkInventoryView({ refreshSignal }: { refreshSignal: number 
         </div>
       </div>
 
-      <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80 overflow-x-auto">
-        <h3 className="font-display text-sm font-semibold text-white mb-3">{t('invHostsTitle')}</h3>
+      <div className="ps-panel p-5 overflow-x-auto">
+        <h3 className="ps-section-title mb-3">{t('invHostsTitle')}</h3>
         <table className="w-full text-start text-xs border-collapse">
           <thead>
-            <tr className="border-b border-slate-800 text-slate-400">
-              <th className="py-2 pe-3 font-medium text-start">{t('invColHostIp')}</th>
-              <th className="py-2 px-3 font-medium text-end">{t('invColObservedPkts')}</th>
-              <th className="py-2 px-3 font-medium text-end">{t('invColUniquePeers')}</th>
-              <th className="py-2 ps-3 font-medium text-start">{t('trafficLastSeen')}</th>
+            <tr className="ps-table-head">
+              <th className="py-2.5 pe-3 font-medium text-start">{t('invColHostIp')}</th>
+              <th className="py-2.5 px-3 font-medium text-end">{t('invColObservedPkts')}</th>
+              <th className="py-2.5 px-3 font-medium text-end">{t('invColUniquePeers')}</th>
+              <th className="py-2.5 ps-3 font-medium text-start">{t('trafficLastSeen')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/60">
@@ -722,11 +968,23 @@ export function NetworkInventoryView({ refreshSignal }: { refreshSignal: number 
               <tr><td colSpan={4} className="py-6 text-center text-slate-500">{t('invNoHosts')}</td></tr>
             ) : (
               hosts.map((h) => (
-                <tr key={h.ip}>
-                  <td className="py-2 pe-3 font-mono text-white" dir="ltr">{stripCidr(h.ip)}</td>
-                  <td className="py-2 px-3 font-mono tabular-nums text-end text-slate-300" dir="ltr">{h.packetCount}</td>
-                  <td className="py-2 px-3 font-mono tabular-nums text-end text-slate-300" dir="ltr">{h.peersContacted}</td>
-                  <td className="py-2 ps-3 font-mono tabular-nums text-slate-400" dir="ltr">{formatTimestamp(h.lastSeenAt)}</td>
+                <tr key={h.ip} className="ps-tr">
+                  <td className="py-2.5 pe-3 font-mono text-white" dir="ltr">
+                    {onInspectIp ? (
+                      <button
+                        type="button"
+                        onClick={() => onInspectIp(stripCidr(h.ip))}
+                        className="text-blue-300 hover:text-blue-200 hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      >
+                        {stripCidr(h.ip)}
+                      </button>
+                    ) : (
+                      stripCidr(h.ip)
+                    )}
+                  </td>
+                  <td className="py-2.5 px-3 font-mono tabular-nums text-end text-slate-300" dir="ltr">{h.packetCount}</td>
+                  <td className="py-2.5 px-3 font-mono tabular-nums text-end text-slate-300" dir="ltr">{h.peersContacted}</td>
+                  <td className="py-2.5 ps-3 font-mono tabular-nums text-slate-400" dir="ltr">{formatTimestamp(h.lastSeenAt)}</td>
                 </tr>
               ))
             )}

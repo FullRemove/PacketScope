@@ -2,7 +2,7 @@ import React from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { NavSection, OverviewResponse, TrafficEventItem } from '../types/packetscope';
 import { formatBytes, formatRelativeTime, formatTimestamp, stripCidr } from '../lib/api';
-import { HorizontalDistributionList, TrafficVolumeChart } from '../components/Charts';
+import { HorizontalDistributionList, RealtimeLast60mChart, TrafficVolumeChart } from '../components/Charts';
 import { useI18n } from '../i18n/I18nContext';
 
 interface OverviewViewProps {
@@ -11,9 +11,10 @@ interface OverviewViewProps {
   loading: boolean;
   onRefresh: () => void;
   onNavigate: (section: NavSection) => void;
+  onInspectIp?: (ip: string) => void;
 }
 
-export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }: OverviewViewProps) {
+export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate, onInspectIp }: OverviewViewProps) {
   const { t } = useI18n();
   const kpis = data?.kpis;
   const feedRows = liveFeed.length > 0 ? liveFeed : data?.recentFeed || [];
@@ -44,45 +45,51 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
       label: t('kpiPackets24h'),
       value: (kpis?.packets24h ?? 0).toLocaleString(),
       sub: t('kpiPktPerSec', { rate: kpis?.packetsPerSecond ?? 0 }),
+      accent: 'text-white',
     },
     {
       label: t('kpiActiveSensors'),
       value: `${kpis?.activeSensors ?? 0} / ${kpis?.registeredSensors ?? 0}`,
       sub: t('kpiAuthorizedAgents'),
+      accent: 'text-emerald-400',
     },
     {
       label: t('kpiUniqueIps'),
       value: `${kpis?.uniqueSrcIps ?? 0} / ${kpis?.uniqueDstIps ?? 0}`,
       sub: t('kpiNormalizedHosts'),
+      accent: 'text-white',
     },
     {
       label: t('kpiDetectedApps'),
       value: (kpis?.detectedApplications ?? 0).toLocaleString(),
       sub: t('kpiUnclassifiedCount', { count: (kpis?.unclassifiedPackets ?? 0).toLocaleString() }),
+      accent: 'text-blue-400',
     },
     {
       label: t('kpiConfirmedStun'),
       value: (kpis?.confirmedStunPackets ?? 0).toLocaleString(),
       sub: t('kpiDissectorRfc'),
+      accent: 'text-emerald-400',
     },
     {
       label: t('kpiConfirmedTurn'),
       value: (kpis?.confirmedTurnPackets ?? 0).toLocaleString(),
       sub: t('kpiSuspectedWebrtcCount', { count: (kpis?.suspectedWebrtcFlows ?? 0).toLocaleString() }),
+      accent: 'text-amber-400',
     },
   ];
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="ps-page-header">
         <div>
-          <h2 className="font-display text-xl font-semibold text-white tracking-tight">{t('overviewTitle')}</h2>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <h2 className="ps-page-title">{t('overviewTitle')}</h2>
+          <p className="ps-page-subtitle">
             {t('overviewLastPacket')}{' '}
             <span className="font-mono text-slate-300" dir="ltr">
               {kpis?.lastPacketAt ? formatTimestamp(kpis.lastPacketAt) : t('commonNever')}
             </span>
-            <span className="mx-2" aria-hidden="true">·</span>
+            <span className="mx-2 text-slate-600" aria-hidden="true">·</span>
             {t('overviewRefreshed')}{' '}
             <span className="font-mono text-slate-300" dir="ltr">
               {data?.updatedAt ? formatTimestamp(data.updatedAt) : t('commonNever')}
@@ -95,7 +102,7 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
             type="button"
             onClick={onRefresh}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#0D1526] hover:bg-slate-800 border border-slate-800 text-slate-200 transition-colors whitespace-nowrap shrink-0"
+            className="ps-btn-secondary"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>{loading ? t('overviewRefreshing') : t('overviewRefreshBtn')}</span>
@@ -103,7 +110,7 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
           <button
             type="button"
             onClick={() => onNavigate('sensors')}
-            className="px-3.5 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white transition-colors whitespace-nowrap shrink-0"
+            className="ps-btn-primary"
           >
             {t('overviewManageSensors')}
           </button>
@@ -111,17 +118,17 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
       </div>
 
       {kpis && kpis.registeredSensors === 0 && (
-        <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80 flex flex-wrap items-center justify-between gap-4">
+        <div className="ps-panel p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h3 className="font-display text-sm font-semibold text-white">{t('overviewEmptyTitle')}</h3>
-            <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+            <h3 className="ps-section-title">{t('overviewEmptyTitle')}</h3>
+            <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
               {t('overviewEmptyDesc')}
             </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('sensors')}
-            className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white transition-colors whitespace-nowrap shrink-0"
+            className="ps-btn-primary"
           >
             {t('overviewRegisterFirst')}
           </button>
@@ -131,31 +138,89 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {metricCards.map((card) => (
-          <div key={card.label} className="p-4 rounded-xl bg-[#0D1526] border border-slate-800/80">
-            <p className="text-xs text-slate-400">{card.label}</p>
-            <p className="font-mono tabular-nums text-2xl font-semibold text-white mt-1.5" dir="ltr">{card.value}</p>
-            <p className="text-xs text-slate-500 mt-1">{card.sub}</p>
+          <div key={card.label} className="ps-kpi-card">
+            <p className="ps-kpi-label">{card.label}</p>
+            <p className={`ps-kpi-value ${card.accent}`} dir="ltr">{card.value}</p>
+            <p className="ps-kpi-sub">{card.sub}</p>
           </div>
         ))}
       </div>
 
+      {/* VoIP, Video Calling & Messaging Highlight */}
+      <div className="ps-panel p-4 sm:px-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <h3 className="ps-section-title">{t('overviewVoipStripTitle')}</h3>
+            <span className="text-xs text-slate-400">
+              {t('overviewActivePlatforms', {
+                voip: data?.voipAndChat?.activeVoipApps ?? 0,
+                chat: data?.voipAndChat?.activeMessagingApps ?? 0,
+              })}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-6 text-xs pt-0.5">
+            <div>
+              <span className="text-slate-400">{t('overviewVoipPackets')}: </span>
+              <span className="font-mono tabular-nums font-semibold text-emerald-400" dir="ltr">
+                {(data?.voipAndChat?.voipVideoPackets ?? 0).toLocaleString()}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-400">{t('overviewChatPackets')}: </span>
+              <span className="font-mono tabular-nums font-semibold text-blue-400" dir="ltr">
+                {(data?.voipAndChat?.messagingChatPackets ?? 0).toLocaleString()}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-400">{t('overviewSipMedia')}: </span>
+              <span className="font-mono tabular-nums font-semibold text-amber-400" dir="ltr">
+                {(data?.voipAndChat?.sipAndMediaPackets ?? 0).toLocaleString()}
+              </span>
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('applications')}
+          className="ps-btn-ghost text-blue-300 hover:text-blue-200 border-slate-700/80"
+        >
+          {t('overviewInspectComms')}
+        </button>
+      </div>
+
+      {/* Real-Time Last 60 Minutes Recharts Line Chart */}
+      <div className="ps-panel p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h3 className="ps-section-title">{t('chartRealtime60mTitle')}</h3>
+            <p className="text-xs text-slate-400 mt-0.5">{t('chartRealtime60mSub')}</p>
+          </div>
+          <span className="font-mono tabular-nums text-xs text-cyan-400" dir="ltr">
+            {t('chartRealtimePeak', {
+              peak: Math.max(0, ...(data?.volumeLast60m || []).map((p) => p.packets)).toLocaleString(),
+            })}
+          </span>
+        </div>
+        <RealtimeLast60mChart data={data?.volumeLast60m || []} />
+      </div>
+
       {/* Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-6 p-5 rounded-xl bg-[#0D1526] border border-slate-800/80">
+        <div className="lg:col-span-6 ps-panel p-5">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-display text-sm font-semibold text-white">{t('chartTrafficVolume')}</h3>
+            <h3 className="ps-section-title">{t('chartTrafficVolume')}</h3>
             <span className="text-xs text-slate-500">{t('chartHourlyMeta')}</span>
           </div>
           <TrafficVolumeChart data={data?.volumeTimeline || []} />
         </div>
 
-        <div className="lg:col-span-3 p-5 rounded-xl bg-[#0D1526] border border-slate-800/80">
+        <div className="lg:col-span-3 ps-panel p-5">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-display text-sm font-semibold text-white">{t('chartProtoDist')}</h3>
+            <h3 className="ps-section-title">{t('chartProtoDist')}</h3>
             <button
               type="button"
               onClick={() => onNavigate('protocols')}
-              className="text-xs text-blue-400 hover:text-blue-300"
+              className="text-xs font-medium text-blue-400 hover:text-blue-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             >
               {t('chartViewAll')}
             </button>
@@ -170,13 +235,13 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
           />
         </div>
 
-        <div className="lg:col-span-3 p-5 rounded-xl bg-[#0D1526] border border-slate-800/80">
+        <div className="lg:col-span-3 ps-panel p-5">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-display text-sm font-semibold text-white">{t('chartAppClass')}</h3>
+            <h3 className="ps-section-title">{t('chartAppClass')}</h3>
             <button
               type="button"
               onClick={() => onNavigate('applications')}
-              className="text-xs text-blue-400 hover:text-blue-300"
+              className="text-xs font-medium text-blue-400 hover:text-blue-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             >
               {t('chartDetails')}
             </button>
@@ -193,13 +258,13 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
 
       {/* Live Packet Feed + Sensor Health / Alerts */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="xl:col-span-8 p-5 rounded-xl bg-[#0D1526] border border-slate-800/80">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="font-display text-sm font-semibold text-white">{t('feedTitle')}</h3>
+        <div className="xl:col-span-8 ps-panel overflow-hidden flex flex-col">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--ps-border-subtle)]">
+            <h3 className="ps-section-title">{t('feedTitle')}</h3>
             <button
               type="button"
               onClick={() => onNavigate('live-traffic')}
-              className="text-xs text-blue-400 hover:text-blue-300"
+              className="text-xs font-medium text-blue-400 hover:text-blue-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             >
               {t('feedOpenExplorer')}
             </button>
@@ -208,19 +273,19 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
           <div className="overflow-x-auto">
             <table className="w-full text-start text-[11px] border-collapse">
               <thead>
-                <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="py-2 pe-1.5 font-medium text-start">{t('colTime')}</th>
-                  <th className="py-2 px-1.5 font-medium text-start">{t('colSource')}</th>
-                  <th className="py-2 px-1.5 font-medium text-start">{t('colDestination')}</th>
-                  <th className="py-2 px-1.5 font-medium text-start">{t('colProtocol')}</th>
-                  <th className="py-2 px-1.5 font-medium text-start">{t('colApplication')}</th>
-                  <th className="py-2 ps-1.5 font-medium text-end">{t('colSize')}</th>
+                <tr className="ps-table-head">
+                  <th className="py-2.5 ps-5 pe-1.5 font-medium text-start">{t('colTime')}</th>
+                  <th className="py-2.5 px-1.5 font-medium text-start">{t('colSource')}</th>
+                  <th className="py-2.5 px-1.5 font-medium text-start">{t('colDestination')}</th>
+                  <th className="py-2.5 px-1.5 font-medium text-start">{t('colProtocol')}</th>
+                  <th className="py-2.5 px-1.5 font-medium text-start">{t('colApplication')}</th>
+                  <th className="py-2.5 ps-1.5 pe-5 font-medium text-end">{t('colSize')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {feedRows.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-500 text-xs">
+                    <td colSpan={6} className="py-10 text-center text-slate-500 text-xs">
                       {t('feedEmpty')}
                     </td>
                   </tr>
@@ -233,28 +298,48 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
                       hour12: false,
                     });
                     return (
-                      <tr key={row.id} className="hover:bg-slate-800/30">
+                      <tr key={row.id} className="ps-tr">
                         <td
-                          className="py-2 pe-1.5 font-mono tabular-nums text-slate-400 whitespace-nowrap"
+                          className="py-2.5 ps-5 pe-1.5 font-mono tabular-nums text-slate-400 whitespace-nowrap"
                           title={formatTimestamp(row.observedAt)}
                           dir="ltr"
                         >
                           {shortTime}
                         </td>
-                        <td className="py-2 px-1.5 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
-                          {stripCidr(row.srcIp)}
+                        <td className="py-2.5 px-1.5 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
+                          {onInspectIp ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspectIp(stripCidr(row.srcIp))}
+                              className="text-blue-300 hover:text-blue-200 hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                            >
+                              {stripCidr(row.srcIp)}
+                            </button>
+                          ) : (
+                            stripCidr(row.srcIp)
+                          )}
                           {row.srcPort ? `:${row.srcPort}` : ''}
                         </td>
-                        <td className="py-2 px-1.5 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
-                          {stripCidr(row.dstIp)}
+                        <td className="py-2.5 px-1.5 font-mono tabular-nums text-slate-200 whitespace-nowrap" dir="ltr">
+                          {onInspectIp ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspectIp(stripCidr(row.dstIp))}
+                              className="text-emerald-300 hover:text-emerald-200 hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                            >
+                              {stripCidr(row.dstIp)}
+                            </button>
+                          ) : (
+                            stripCidr(row.dstIp)
+                          )}
                           {row.dstPort ? `:${row.dstPort}` : ''}
                         </td>
-                        <td className="py-2 px-1.5 font-mono text-blue-400 whitespace-nowrap" dir="ltr">{row.protocol}</td>
-                        <td className="py-2 px-1.5 text-slate-200 whitespace-nowrap max-w-[165px] truncate">
+                        <td className="py-2.5 px-1.5 font-mono font-medium text-blue-400 whitespace-nowrap" dir="ltr">{row.protocol}</td>
+                        <td className="py-2.5 px-1.5 text-slate-200 whitespace-nowrap max-w-[165px] truncate">
                           {row.appLabel}
                           <span className="text-slate-500 ms-1" dir="ltr">· {row.confidence}</span>
                         </td>
-                        <td className="py-2 ps-1.5 font-mono tabular-nums text-slate-400 text-end whitespace-nowrap" dir="ltr">
+                        <td className="py-2.5 ps-1.5 pe-5 font-mono tabular-nums text-slate-400 text-end whitespace-nowrap" dir="ltr">
                           {row.packetLength} B
                         </td>
                       </tr>
@@ -267,28 +352,28 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
         </div>
 
         <div className="xl:col-span-4 space-y-5">
-          <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80">
+          <div className="ps-panel p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="font-display text-sm font-semibold text-white">{t('sensorStatusTitle')}</h3>
-              <button type="button" onClick={() => onNavigate('sensors')} className="text-xs text-blue-400 hover:text-blue-300">
+              <h3 className="ps-section-title">{t('sensorStatusTitle')}</h3>
+              <button type="button" onClick={() => onNavigate('sensors')} className="text-xs font-medium text-blue-400 hover:text-blue-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                 {t('sensorAllLink')}
               </button>
             </div>
             {(data?.sensors || []).length === 0 ? (
               <p className="text-xs text-slate-500 py-4">{t('sensorNone')}</p>
             ) : (
-              <div className="space-y-2.5">
+              <div className="divide-y divide-slate-800/60">
                 {data!.sensors.slice(0, 5).map((s) => (
-                  <div key={s.id} className="flex items-center justify-between py-1.5 border-b border-slate-800/60 last:border-0 text-xs">
+                  <div key={s.id} className="flex items-center justify-between py-2.5 first:pt-1 last:pb-0 text-xs">
                     <div className="min-w-0">
                       <p className="font-medium text-slate-200 truncate">{s.name}</p>
-                      <p className="text-slate-500 truncate">
+                      <p className="text-slate-500 truncate mt-0.5">
                         {s.activeInterface || t('sensorAwaitingIfc')} ·{' '}
                         <span dir="ltr">{s.lastHeartbeatAt ? formatRelativeTime(s.lastHeartbeatAt) : t('commonNever')}</span>
                       </p>
                     </div>
                     <span
-                      className={`font-mono text-xs shrink-0 ms-2 ${
+                      className={`font-mono text-xs font-medium shrink-0 ms-2 ${
                         s.status === 'online'
                           ? 'text-emerald-400'
                           : s.status === 'error'
@@ -306,10 +391,10 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
             )}
           </div>
 
-          <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80">
+          <div className="ps-panel p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="font-display text-sm font-semibold text-white">{t('alertsActiveTitle')}</h3>
-              <button type="button" onClick={() => onNavigate('alerts')} className="text-xs text-blue-400 hover:text-blue-300">
+              <h3 className="ps-section-title">{t('alertsActiveTitle')}</h3>
+              <button type="button" onClick={() => onNavigate('alerts')} className="text-xs font-medium text-blue-400 hover:text-blue-300 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                 {t('alertsCenterLink')}
               </button>
             </div>
@@ -318,7 +403,7 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
             ) : (
               <div className="space-y-2.5">
                 {data!.openAlerts.slice(0, 4).map((a) => (
-                  <div key={a.id} className="p-2.5 rounded-lg bg-[#070B14] border border-slate-800/80 text-xs">
+                  <div key={a.id} className="ps-panel-muted p-3 text-xs">
                     <div className="flex items-center justify-between">
                       <span className={a.severity === 'critical' ? 'text-red-400 font-medium' : 'text-amber-400 font-medium'}>
                         {severityLabel(a.severity)}
@@ -336,8 +421,8 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
 
       {/* Top Endpoints */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80">
-          <h3 className="font-display text-sm font-semibold text-white mb-3">{t('topSrcIps')}</h3>
+        <div className="ps-panel p-5">
+          <h3 className="ps-section-title mb-3">{t('topSrcIps')}</h3>
           <HorizontalDistributionList
             items={(data?.topSrcIps || []).map((ip) => ({
               name: stripCidr(ip.ip),
@@ -345,10 +430,11 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
               secondary: formatBytes(ip.bytes),
             }))}
             accent="blue"
+            onItemClick={onInspectIp}
           />
         </div>
-        <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80">
-          <h3 className="font-display text-sm font-semibold text-white mb-3">{t('topDstIps')}</h3>
+        <div className="ps-panel p-5">
+          <h3 className="ps-section-title mb-3">{t('topDstIps')}</h3>
           <HorizontalDistributionList
             items={(data?.topDstIps || []).map((ip) => ({
               name: stripCidr(ip.ip),
@@ -356,6 +442,7 @@ export function OverviewView({ data, liveFeed, loading, onRefresh, onNavigate }:
               secondary: formatBytes(ip.bytes),
             }))}
             accent="green"
+            onItemClick={onInspectIp}
           />
         </div>
       </div>

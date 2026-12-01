@@ -11,12 +11,19 @@ interface EndpointCluster {
   latitude: number;
   longitude: number;
   countryName: string | null;
+  region: string | null;
   city: string | null;
   totalActivity: number;
   endpoints: GeoMarkerItem[];
 }
 
-export function WorldMap({ markers }: { markers: GeoMarkerItem[] }) {
+export function WorldMap({
+  markers,
+  onInspectIp,
+}: {
+  markers: GeoMarkerItem[];
+  onInspectIp?: (ip: string) => void;
+}) {
   const { t } = useI18n();
   const [selectedCluster, setSelectedCluster] = useState<EndpointCluster | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -54,6 +61,7 @@ export function WorldMap({ markers }: { markers: GeoMarkerItem[] }) {
           latitude: m.latitude,
           longitude: m.longitude,
           countryName: m.countryName,
+          region: m.region || null,
           city: m.city,
           totalActivity: m.activityCount,
           endpoints: [m],
@@ -65,10 +73,10 @@ export function WorldMap({ markers }: { markers: GeoMarkerItem[] }) {
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      <div className="xl:col-span-8 bg-[#0D1526] border border-slate-800/80 rounded-xl p-4 flex flex-col">
+      <div className="xl:col-span-8 ps-panel p-4 flex flex-col">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
-            <h3 className="font-display text-sm font-semibold text-white">{t('mapTitle')}</h3>
+            <h3 className="ps-section-title">{t('mapTitle')}</h3>
             <p className="text-xs text-slate-400 mt-0.5">
               {t('mapDisclaimer')}
             </p>
@@ -77,14 +85,14 @@ export function WorldMap({ markers }: { markers: GeoMarkerItem[] }) {
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(1, Number((z - 0.3).toFixed(2))))}
-              className="px-2.5 py-1 text-xs bg-[#070B14] border border-slate-800 rounded-md text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+              className="ps-btn-ghost px-2.5 py-1"
             >
               {t('mapZoomOut')}
             </button>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.3).toFixed(2))))}
-              className="px-2.5 py-1 text-xs bg-[#070B14] border border-slate-800 rounded-md text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+              className="ps-btn-ghost px-2.5 py-1"
             >
               {t('mapZoomIn')}
             </button>
@@ -92,7 +100,7 @@ export function WorldMap({ markers }: { markers: GeoMarkerItem[] }) {
               <button
                 type="button"
                 onClick={() => setZoom(1)}
-                className="px-2.5 py-1 text-xs bg-[#070B14] border border-slate-800 rounded-md text-slate-300 hover:text-white whitespace-nowrap shrink-0"
+                className="ps-btn-ghost px-2.5 py-1"
               >
                 {t('mapReset')}
               </button>
@@ -100,7 +108,7 @@ export function WorldMap({ markers }: { markers: GeoMarkerItem[] }) {
           </div>
         </div>
 
-        <div className="relative bg-[#070B14] border border-slate-800/80 rounded-lg overflow-hidden" dir="ltr">
+        <div className="ps-panel-muted relative overflow-hidden" dir="ltr">
           <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto block" role="img" aria-label={t('mapTitle')}>
             <rect width={width} height={height} fill="#070B14" />
             <g>
@@ -173,40 +181,76 @@ export function WorldMap({ markers }: { markers: GeoMarkerItem[] }) {
         </div>
       </div>
 
-      <div className="xl:col-span-4 bg-[#0D1526] border border-slate-800/80 rounded-xl p-4 flex flex-col">
-        <h3 className="font-display text-sm font-semibold text-white mb-1">{t('mapInspectorTitle')}</h3>
+      <div className="xl:col-span-4 ps-panel p-4 flex flex-col">
+        <h3 className="ps-section-title mb-1">{t('mapInspectorTitle')}</h3>
         <p className="text-xs text-slate-400 mb-4">
           {t('mapInspectorDesc')}
         </p>
 
         {!selectedCluster ? (
-          <div className="flex-1 flex items-center justify-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-lg p-6 text-center">
+          <div className="ps-empty-well flex-1 p-6">
             {clusters.length > 0
               ? t('mapClustersReady', { count: clusters.length })
               : t('mapWaiting')}
           </div>
         ) : (
           <div className="space-y-3 overflow-y-auto max-h-[380px] pe-1">
-            <div className="pb-2 border-b border-slate-800/80 flex items-center justify-between text-xs">
+            <div className="pb-2 border-b border-slate-800/80 flex items-center justify-between text-xs gap-2">
               <span className="font-medium text-emerald-400">
-                {[selectedCluster.city, selectedCluster.countryName].filter(Boolean).join(', ') || t('mapPublicInfra')}
+                {[selectedCluster.city, selectedCluster.region, selectedCluster.countryName].filter(Boolean).join(', ') || t('mapPublicInfra')}
               </span>
-              <span className="font-mono tabular-nums text-slate-400">
+              <span className="font-mono tabular-nums text-slate-400 shrink-0">
                 {t('mapHitsSuffix', { ips: selectedCluster.endpoints.length, hits: selectedCluster.totalActivity })}
               </span>
             </div>
 
             {selectedCluster.endpoints.map((ep) => (
-              <div key={ep.ip} className="p-3 rounded-lg bg-[#070B14] border border-slate-800/80 space-y-1.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono font-semibold text-white" dir="ltr">{stripCidr(ep.ip)}</span>
+              <div key={ep.ip} className="ps-panel-muted p-3 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  {onInspectIp ? (
+                    <button
+                      type="button"
+                      onClick={() => onInspectIp(stripCidr(ep.ip))}
+                      className="font-mono font-semibold text-blue-300 hover:text-blue-200 hover:underline text-start rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      dir="ltr"
+                    >
+                      {stripCidr(ep.ip)}
+                    </button>
+                  ) : (
+                    <span className="font-mono font-semibold text-white" dir="ltr">{stripCidr(ep.ip)}</span>
+                  )}
                   <span className="font-mono tabular-nums text-emerald-400">{t('mapEventsSuffix', { count: ep.activityCount })}</span>
                 </div>
                 <div className="text-slate-400 space-y-0.5">
+                  <div>{t('mapCountryLabel')}: <span className="text-slate-200">{ep.countryName || t('commonUnknown')}</span></div>
+                  <div>{t('mapRegionLabel')}: <span className="text-slate-200">{ep.region || t('commonUnknown')}</span></div>
+                  <div>{t('mapCityLabel')}: <span className="text-slate-200">{ep.city || t('commonUnknown')}</span></div>
+                  <div>
+                    {t('mapCoordsLabel')}:{' '}
+                    <span className="text-slate-200 font-mono tabular-nums" dir="ltr">
+                      {typeof ep.latitude === 'number' && typeof ep.longitude === 'number'
+                        ? `${ep.latitude.toFixed(4)}, ${ep.longitude.toFixed(4)}`
+                        : t('commonUnknown')}
+                    </span>
+                  </div>
                   <div>ASN: <span className="text-slate-200 font-mono" dir="ltr">{ep.asn || t('commonUnknown')}</span></div>
                   <div>ISP: <span className="text-slate-200">{ep.isp || t('commonUnknown')}</span></div>
-                  <div>{t('adminColResource')}: <span className="text-slate-200">{ep.orgName || t('commonUnknown')}</span></div>
-                  <div>{t('stunLastObservedCol')}: <span className="text-slate-300 font-mono tabular-nums" dir="ltr">{formatTimestamp(ep.lastObservedAt)}</span></div>
+                  <div>{t('mapOrgLabel')}: <span className="text-slate-200">{ep.orgName || t('commonUnknown')}</span></div>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span>
+                      {t('stunLastObservedCol')}:{' '}
+                      <span className="text-slate-300 font-mono tabular-nums" dir="ltr">{formatTimestamp(ep.lastObservedAt)}</span>
+                    </span>
+                    {onInspectIp && (
+                      <button
+                        type="button"
+                        onClick={() => onInspectIp(stripCidr(ep.ip))}
+                        className="text-blue-400 hover:text-blue-300 font-medium whitespace-nowrap shrink-0"
+                      >
+                        {t('mapInspectEndpointBtn')}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}

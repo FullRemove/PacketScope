@@ -7,6 +7,7 @@ import dotenv from 'dotenv';
 import { createApiRouter } from './src/server/routes.ts';
 import { attachWebSocketServer } from './src/server/ws.ts';
 import { getDb, closeDbSafely } from './src/server/db/sqlite.ts';
+import { executeRetentionPruneAllOrgs } from './src/server/alertDispatcher.ts';
 
 dotenv.config();
 
@@ -25,7 +26,7 @@ export function createPacketScopeApp() {
     })
   );
 
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   const apiRouter = createApiRouter();
   app.use('/api/v1', apiRouter);
@@ -64,7 +65,17 @@ async function startServer() {
     console.log(`PacketScope server listening on http://0.0.0.0:${port}`);
   });
 
+  const retentionTimer = setInterval(() => {
+    try {
+      executeRetentionPruneAllOrgs();
+    } catch (err) {
+      console.error('Scheduled retention prune failed:', err);
+    }
+  }, 6 * 60 * 60 * 1000);
+  retentionTimer.unref();
+
   const shutdown = () => {
+    clearInterval(retentionTimer);
     closeDbSafely();
     httpServer.close(() => process.exit(0));
   };

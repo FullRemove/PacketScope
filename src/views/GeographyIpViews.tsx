@@ -2,10 +2,17 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import { apiClient, formatTimestamp, stripCidr } from '../lib/api';
 import { WorldMap } from '../components/WorldMap';
+import { TopologyGraphPanel } from '../components/TopologyGraphPanel';
 import type { GeoMarkerItem, SensorRecord } from '../types/packetscope';
 import { useI18n } from '../i18n/I18nContext';
 
-export function NetworkGeographyView({ refreshSignal }: { refreshSignal: number }) {
+export function NetworkGeographyView({
+  refreshSignal,
+  onInspectIp,
+}: {
+  refreshSignal: number;
+  onInspectIp?: (ip: string) => void;
+}) {
   const { t } = useI18n();
   const [markers, setMarkers] = useState<GeoMarkerItem[]>([]);
   const [sensors, setSensors] = useState<SensorRecord[]>([]);
@@ -52,10 +59,10 @@ export function NetworkGeographyView({ refreshSignal }: { refreshSignal: number 
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="ps-page-header">
         <div>
-          <h2 className="font-display text-xl font-semibold text-white tracking-tight">{t('geoTitle')}</h2>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <h2 className="ps-page-title">{t('geoTitle')}</h2>
+          <p className="ps-page-subtitle">
             {t('geoStatsLine', { located: stats.locatedEndpoints, total: stats.totalPublicEndpoints })}
           </p>
         </div>
@@ -64,19 +71,19 @@ export function NetworkGeographyView({ refreshSignal }: { refreshSignal: number 
           type="button"
           onClick={() => void loadGeo(true)}
           disabled={loading}
-          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#0D1526] hover:bg-slate-800 border border-slate-800 text-slate-200 whitespace-nowrap shrink-0"
+          className="ps-btn-secondary"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>{loading ? t('geoRefreshingBtn') : t('geoRefreshBtn')}</span>
         </button>
       </div>
 
-      <div className="p-4 rounded-xl bg-[#0D1526] border border-slate-800/80 flex flex-wrap items-center gap-3 text-xs">
+      <div className="ps-panel p-4 flex flex-wrap items-center gap-3 text-xs">
         <select
           aria-label={t('colSensor')}
           value={sensorId}
           onChange={(e) => setSensorId(e.target.value)}
-          className="px-3 py-1.5 bg-[#070B14] border border-slate-800 rounded-lg text-slate-200"
+          className="ps-select px-3 py-1.5"
         >
           <option value="">{t('commonAllSensors')}</option>
           {sensors.map((s) => (
@@ -92,7 +99,7 @@ export function NetworkGeographyView({ refreshSignal }: { refreshSignal: number 
             dir="ltr"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            className="px-2.5 py-1.5 bg-[#070B14] border border-slate-800 rounded-lg text-slate-200"
+            className="ps-input px-2.5 py-1.5 font-mono"
           />
         </div>
         <div className="flex items-center gap-2 text-slate-400">
@@ -103,7 +110,7 @@ export function NetworkGeographyView({ refreshSignal }: { refreshSignal: number 
             dir="ltr"
             value={endDate}
             onChange={(e) => setEndDate(e.target.value)}
-            className="px-2.5 py-1.5 bg-[#070B14] border border-slate-800 rounded-lg text-slate-200"
+            className="ps-input px-2.5 py-1.5 font-mono"
           />
         </div>
 
@@ -117,12 +124,23 @@ export function NetworkGeographyView({ refreshSignal }: { refreshSignal: number 
         )}
       </div>
 
-      <WorldMap markers={markers} />
+      <WorldMap markers={markers} onInspectIp={onInspectIp} />
+      <TopologyGraphPanel
+        sensorId={sensorId || undefined}
+        refreshSignal={refreshSignal}
+        onInspectIp={(ip) => onInspectIp?.(ip)}
+      />
     </div>
   );
 }
 
-export function IpIntelligenceView({ refreshSignal }: { refreshSignal: number }) {
+export function IpIntelligenceView({
+  refreshSignal,
+  onInspectIp,
+}: {
+  refreshSignal: number;
+  onInspectIp?: (ip: string) => void;
+}) {
   const { t } = useI18n();
   const [items, setItems] = useState<any[]>([]);
   const [lookupIp, setLookupIp] = useState('');
@@ -159,17 +177,19 @@ export function IpIntelligenceView({ refreshSignal }: { refreshSignal: number })
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-xl font-semibold text-white tracking-tight">{t('ipIntelTitle')}</h2>
-        <p className="text-xs text-slate-400 mt-1">
-          {t('ipIntelSubtitle')}
-        </p>
+      <div className="ps-page-header">
+        <div>
+          <h2 className="ps-page-title">{t('ipIntelTitle')}</h2>
+          <p className="ps-page-subtitle">
+            {t('ipIntelSubtitle')}
+          </p>
+        </div>
       </div>
 
-      <form onSubmit={handleLookup} className="p-4 rounded-xl bg-[#0D1526] border border-slate-800/80 flex flex-wrap items-center gap-3">
+      <form onSubmit={handleLookup} className="ps-panel p-4 flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[240px]">
           <label htmlFor="ip-lookup-input" className="sr-only">{t('ipIntelIpCol')}</label>
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute start-3 top-2.5" />
+          <Search className="w-3.5 h-3.5 text-slate-500 absolute start-3 top-2.5 pointer-events-none" />
           <input
             id="ip-lookup-input"
             type="text"
@@ -178,13 +198,13 @@ export function IpIntelligenceView({ refreshSignal }: { refreshSignal: number })
             value={lookupIp}
             onChange={(e) => setLookupIp(e.target.value)}
             placeholder={t('ipIntelPlaceholder')}
-            className="w-full ps-8 pe-3 py-2 text-xs bg-[#070B14] border border-slate-800 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+            className="ps-input w-full ps-8 pe-3 py-2 font-mono"
           />
         </div>
         <button
           type="submit"
           disabled={loading}
-          className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white whitespace-nowrap shrink-0"
+          className="ps-btn-primary px-4 py-2"
         >
           {loading ? t('ipIntelResolvingBtn') : t('ipIntelResolveBtn')}
         </button>
@@ -192,10 +212,21 @@ export function IpIntelligenceView({ refreshSignal }: { refreshSignal: number })
       </form>
 
       {lookupResult && (
-        <div className="p-4 rounded-xl bg-[#0D1526] border border-slate-800/80 text-xs grid grid-cols-2 md:grid-cols-5 gap-4">
+        <div className="ps-panel p-4 text-xs grid grid-cols-2 md:grid-cols-6 gap-4">
           <div>
             <p className="text-slate-400">{t('ipIntelIpCol')}</p>
-            <p className="font-mono font-semibold text-white mt-0.5" dir="ltr">{stripCidr(lookupResult.ip)}</p>
+            {onInspectIp ? (
+              <button
+                type="button"
+                onClick={() => onInspectIp(stripCidr(lookupResult.ip))}
+                className="font-mono font-semibold text-blue-300 hover:text-blue-200 hover:underline mt-0.5 text-start"
+                dir="ltr"
+              >
+                {stripCidr(lookupResult.ip)}
+              </button>
+            ) : (
+              <p className="font-mono font-semibold text-white mt-0.5" dir="ltr">{stripCidr(lookupResult.ip)}</p>
+            )}
           </div>
           <div>
             <p className="text-slate-400">{t('ipIntelScopeCol')}</p>
@@ -207,7 +238,17 @@ export function IpIntelligenceView({ refreshSignal }: { refreshSignal: number })
           </div>
           <div>
             <p className="text-slate-400">{t('ipIntelApproxRegion')}</p>
-            <p className="text-slate-200 mt-0.5">{[lookupResult.city, lookupResult.countryName].filter(Boolean).join(', ') || t('commonUnknown')}</p>
+            <p className="text-slate-200 mt-0.5">
+              {[lookupResult.city, lookupResult.region, lookupResult.countryName].filter(Boolean).join(', ') || t('commonUnknown')}
+            </p>
+          </div>
+          <div>
+            <p className="text-slate-400">{t('mapCoordsLabel')}</p>
+            <p className="font-mono tabular-nums text-slate-200 mt-0.5" dir="ltr">
+              {typeof lookupResult.latitude === 'number' && typeof lookupResult.longitude === 'number'
+                ? `${lookupResult.latitude.toFixed(4)}, ${lookupResult.longitude.toFixed(4)}`
+                : '—'}
+            </p>
           </div>
           <div>
             <p className="text-slate-400">{t('ipIntelSource')}</p>
@@ -216,27 +257,40 @@ export function IpIntelligenceView({ refreshSignal }: { refreshSignal: number })
         </div>
       )}
 
-      <div className="p-5 rounded-xl bg-[#0D1526] border border-slate-800/80 overflow-x-auto">
-        <h3 className="font-display text-sm font-semibold text-white mb-3">{t('ipIntelObservedTitle')}</h3>
+      <div className="ps-panel p-5 overflow-x-auto">
+        <h3 className="ps-section-title mb-3">{t('ipIntelObservedTitle')}</h3>
         <table className="w-full text-start text-xs border-collapse">
           <thead>
-            <tr className="border-b border-slate-800 text-slate-400">
+            <tr className="ps-table-head">
               <th className="py-2.5 pe-3 font-medium text-start">{t('ipIntelIpCol')}</th>
               <th className="py-2.5 px-3 font-medium text-start">{t('ipIntelScopeCol')}</th>
               <th className="py-2.5 px-3 font-medium text-start">ASN</th>
               <th className="py-2.5 px-3 font-medium text-start">{t('ipIntelIspOrgCol')}</th>
               <th className="py-2.5 px-3 font-medium text-start">{t('ipIntelApproxLocCol')}</th>
+              <th className="py-2.5 px-3 font-medium text-start">{t('mapCoordsLabel')}</th>
               <th className="py-2.5 px-3 font-medium text-end">{t('ipIntelActivityCol')}</th>
               <th className="py-2.5 ps-3 font-medium text-start">{t('stunLastObservedCol')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/60">
             {items.length === 0 ? (
-              <tr><td colSpan={7} className="py-8 text-center text-slate-500">{t('ipIntelNoEndpoints')}</td></tr>
+              <tr><td colSpan={8} className="py-8 text-center text-slate-500">{t('ipIntelNoEndpoints')}</td></tr>
             ) : (
               items.map((item) => (
-                <tr key={item.ip}>
-                  <td className="py-2.5 pe-3 font-mono text-white" dir="ltr">{stripCidr(item.ip)}</td>
+                <tr key={item.ip} className="ps-tr">
+                  <td className="py-2.5 pe-3 font-mono text-white" dir="ltr">
+                    {onInspectIp ? (
+                      <button
+                        type="button"
+                        onClick={() => onInspectIp(stripCidr(item.ip))}
+                        className="text-blue-300 hover:text-blue-200 hover:underline rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      >
+                        {stripCidr(item.ip)}
+                      </button>
+                    ) : (
+                      stripCidr(item.ip)
+                    )}
+                  </td>
                   <td className="py-2.5 px-3 font-mono">
                     <span className={item.isPublic ? 'text-emerald-400' : 'text-slate-400'}>
                       {item.isPublic ? t('ipIntelPublicShort') : t('ipIntelPrivateShort')}
@@ -245,7 +299,14 @@ export function IpIntelligenceView({ refreshSignal }: { refreshSignal: number })
                   <td className="py-2.5 px-3 font-mono text-slate-300" dir="ltr">{item.asn || '—'}</td>
                   <td className="py-2.5 px-3 text-slate-300">{item.orgName || item.isp || '—'}</td>
                   <td className="py-2.5 px-3 text-slate-300">
-                    {item.isPublic ? [item.city, item.countryName].filter(Boolean).join(', ') || t('ipIntelPending') : t('ipIntelExcludedPrivate')}
+                    {item.isPublic
+                      ? [item.city, item.region, item.countryName].filter(Boolean).join(', ') || t('ipIntelPending')
+                      : t('ipIntelExcludedPrivate')}
+                  </td>
+                  <td className="py-2.5 px-3 font-mono tabular-nums text-slate-400 whitespace-nowrap" dir="ltr">
+                    {item.isPublic && typeof item.latitude === 'number' && typeof item.longitude === 'number'
+                      ? `${item.latitude.toFixed(4)}, ${item.longitude.toFixed(4)}`
+                      : '—'}
                   </td>
                   <td className="py-2.5 px-3 font-mono tabular-nums text-end text-slate-200" dir="ltr">{item.activityCount}</td>
                   <td className="py-2.5 ps-3 font-mono tabular-nums text-slate-400" dir="ltr">{formatTimestamp(item.lastObservedAt)}</td>

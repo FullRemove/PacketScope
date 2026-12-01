@@ -1,23 +1,35 @@
 /**
- * PacketScope Network Protocol & STUN/TURN Intelligence Engine.
+ * PacketScope Network Protocol, VoIP & STUN/TURN Intelligence Engine.
  *
  * Strictly distinguishes:
  * 1. Confirmed protocol dissection (from TShark dissector fields / protocol headers)
- * 2. Suspected WebRTC-related flows (e.g., DTLS/SRTP/RTP media indicators)
- * 3. Unclassified UDP/TCP flows
+ * 2. Suspected WebRTC / realtime media flows (e.g., DTLS/SRTP/RTP/RTCP indicators)
+ * 3. Port-assisted heuristics (explicitly flagged dissectorConfirmed: false)
+ * 4. Unclassified UDP/TCP flows
  *
  * NEVER infers STUN solely from arbitrary UDP traffic or well-known port numbers alone.
+ * NEVER collects packet payloads, call audio/video, SIP URIs, or chat message text.
  */
 
 export type TransportProtocol = 'TCP' | 'UDP' | 'ICMP' | 'OTHER';
 
 export type ConfidenceLevel = 'HIGH' | 'MEDIUM' | 'LOW' | 'UNCLASSIFIED';
 
+export type ProtocolRole =
+  | 'voip_signaling'
+  | 'media_transport'
+  | 'nat_traversal'
+  | 'chat_signaling'
+  | 'encrypted_transport'
+  | 'network_control';
+
 export type StunTurnCategory =
   | 'confirmed_stun'
   | 'confirmed_turn'
   | 'suspected_webrtc'
   | 'unclassified_udp';
+
+import { describeRtpPayloadType, sanitizeRtpSsrc } from './rtpCodecs';
 
 export interface RawPacketMetadata {
   eventUid?: string;
@@ -30,19 +42,33 @@ export interface RawPacketMetadata {
   dissectorProtocol?: string | null; // TShark _ws.col.Protocol
   packetLength: number;
   dnsQuery?: string | null;
+  dnsAnswers?: string[] | null;   // Resolved A/AAAA IPs from DNS responses (for DNS-to-flow attribution)
   tlsSni?: string | null;
+  tlsAlpn?: string | null;        // ALPN token e.g. h3, h2, http/1.1
+  tlsJa3?: string | null;         // MD5 JA3 ClientHello fingerprint
+  tlsJa4?: string | null;         // JA4 ClientHello fingerprint
+  tlsCipherSuite?: string | null; // Selected or offered TLS cipher suite
+  tlsVersion?: string | null;     // TLS handshake version label
   httpHost?: string | null;
   stunType?: string | null;       // TShark stun.type (e.g. 0x0001, 0x0101, 0x0003)
   stunClass?: string | null;      // TShark stun.type.class or parsed
   stunMethod?: string | null;     // TShark stun.type.method or parsed
   stunAttributes?: string | null; // Comma-separated attribute type names ONLY (no payloads)
+  sipMethod?: string | null;      // Safe header token only (e.g. INVITE, REGISTER, BYE)
+  sipStatusCode?: string | null;  // Safe 3-digit status code only (e.g. 200, 180, 401)
+  sdpMedia?: string | null;       // Safe media types only (e.g. audio, video)
+  sipCallIdHash?: string | null;  // Locally SHA-256 hashed SIP Call-ID prefix (zero PII)
   dtlsHandshake?: boolean;
   rtpDetected?: boolean;
+  rtpSeq?: number | null;         // RTP sequence number (0..65535)
+  rtpSsrc?: string | null;        // RTP synchronization source hex ID
+  rtpPayloadType?: number | null; // RTP payload type codec ID (0..127)
 }
 
 export interface ProtocolAnalysisResult {
   transport: TransportProtocol;
   protocol: string;
+  protocolRole: ProtocolRole;
   dissectorConfirmed: boolean;
   evidence: string;
   stunTurn?: {
@@ -77,6 +103,76 @@ const STUN_CLASS_MAP: Record<number, string> = {
   0b10: 'Success Response',
   0b11: 'Error Response',
 };
+
+const ALLOWED_SIP_METHODS = new Set([
+  'INVITE',
+  'ACK',
+  'BYE',
+  'CANCEL',
+  'OPTIONS',
+  'REGISTER',
+  'PRACK',
+  'SUBSCRIBE',
+  'NOTIFY',
+  'PUBLISH',
+  'INFO',
+  'REFER',
+  'MESSAGE',
+  'UPDATE',
+]);
+
+function sanitizeSipMethod(raw?: string | null): string | null {
+  if (!raw) return null;
+  const upper = raw.trim().toUpperCase().replace(/[^A-Z]/g, '');
+  if (!upper) return null;
+  return ALLOWED_SIP_METHODS.has(upper) ? upper : upper.slice(0, 16);
+}
+
+function sanitizeSipStatusCode(raw?: string | null): string | null {
+  if (!raw) return null;
+  const match = raw.trim().match(/\b([1-6]\d{2})\b/);
+  return match ? match[1] : null;
+}
+
+export function classifyProtocolRole(protocol: string): ProtocolRole {
+  const upper = (protocol || '').trim().toUpperCase();
+  if (upper === 'STUN' || upper === 'TURN') return 'nat_traversal';
+  if (
+    upper === 'SIP' ||
+    upper === 'SIP/TLS' ||
+    upper === 'SIPS' ||
+    upper === 'SDP' ||
+    upper === 'H.323' ||
+    upper === 'H323' ||
+    upper === 'H225' ||
+    upper === 'H245' ||
+    upper === 'Q931' ||
+    upper === 'MGCP' ||
+    upper === 'SCCP' ||
+    upper === 'SKINNY' ||
+    upper === 'IAX2'
+  ) {
+    return 'voip_signaling';
+  }
+  if (
+    upper === 'RTP' ||
+    upper === 'SRTP' ||
+    upper === 'RTCP' ||
+    upper === 'DTLS' ||
+    upper.startsWith('DTLS') ||
+    upper === 'ZRTP' ||
+    upper === 'WEBRTC'
+  ) {
+    return 'media_transport';
+  }
+  if (upper === 'MQTT' || upper === 'MQTTS' || upper === 'XMPP' || upper === 'MTPROTO' || upper === 'IRC') {
+    return 'chat_signaling';
+  }
+  if (upper === 'DNS' || upper === 'MDNS' || upper === 'SSDP' || upper === 'DHCP' || upper === 'ICMP' || upper === 'ICMPV6') {
+    return 'network_control';
+  }
+  return 'encrypted_transport';
+}
 
 /**
  * Decodes an RFC 5389 / RFC 5766 16-bit STUN/TURN message type (e.g. "0x0001", "0x0101", "0x0003").
@@ -176,6 +272,7 @@ export function analyzeProtocol(pkt: RawPacketMetadata): ProtocolAnalysisResult 
     return {
       transport,
       protocol,
+      protocolRole: 'nat_traversal',
       dissectorConfirmed: true,
       evidence: decodedStun
         ? `TShark STUN/TURN dissector (${pkt.stunType} -> ${messageType})`
@@ -195,11 +292,71 @@ export function analyzeProtocol(pkt: RawPacketMetadata): ProtocolAnalysisResult 
     };
   }
 
-  // 2. Confirmed DNS
+  // 2. VoIP Signaling: SIP, SIP/TLS, SDP, H.323, MGCP, Skinny/SCCP, IAX2
+  const sipMethod = sanitizeSipMethod(pkt.sipMethod);
+  const sipStatusCode = sanitizeSipStatusCode(pkt.sipStatusCode);
+  const dissectorIsSip = dissector === 'SIP' || dissector === 'SIPS' || dissector.includes('SIP/SDP');
+
+  if (dissectorIsSip || sipMethod || sipStatusCode) {
+    const isTlsSip = dissector === 'SIPS' || (transport === 'TCP' && (srcPort === 5061 || dstPort === 5061));
+    const protocol = isTlsSip ? 'SIP/TLS' : 'SIP';
+    const detail = sipMethod ? `method ${sipMethod}` : sipStatusCode ? `status ${sipStatusCode}` : 'dissector';
+    const sdpTag = pkt.sdpMedia ? ` · SDP ${pkt.sdpMedia.trim()}` : '';
+    return {
+      transport,
+      protocol,
+      protocolRole: 'voip_signaling',
+      dissectorConfirmed: true,
+      evidence: `TShark ${protocol} signaling (${detail}${sdpTag})`,
+    };
+  }
+
+  if (
+    dissector === 'SDP' ||
+    dissector === 'H.323' ||
+    dissector === 'H323' ||
+    dissector === 'H225' ||
+    dissector === 'H245' ||
+    dissector === 'Q931' ||
+    dissector === 'MGCP' ||
+    dissector === 'SKINNY' ||
+    dissector === 'SCCP' ||
+    dissector === 'IAX2'
+  ) {
+    const label =
+      dissector === 'H.323' || dissector === 'H323' || dissector === 'H225' || dissector === 'H245' || dissector === 'Q931'
+        ? 'H.323'
+        : dissector === 'SKINNY' || dissector === 'SCCP'
+        ? 'SCCP'
+        : dissector;
+    return {
+      transport,
+      protocol: label,
+      protocolRole: 'voip_signaling',
+      dissectorConfirmed: true,
+      evidence: `TShark VoIP signaling dissector (${dissector})`,
+    };
+  }
+
+  // Port-assisted SIP/TLS heuristic ONLY when standard SIP signaling ports are observed without conflicting SNI
+  if (!pkt.tlsSni && !pkt.dnsQuery && (srcPort === 5060 || dstPort === 5060 || (transport === 'TCP' && (srcPort === 5061 || dstPort === 5061)))) {
+    const isPort5061 = srcPort === 5061 || dstPort === 5061;
+    const protocol = isPort5061 ? 'SIP/TLS' : 'SIP';
+    return {
+      transport,
+      protocol,
+      protocolRole: 'voip_signaling',
+      dissectorConfirmed: false,
+      evidence: `Port-assisted VoIP signaling heuristic (${transport} port ${isPort5061 ? 5061 : 5060})`,
+    };
+  }
+
+  // 3. Confirmed DNS
   if (dissector === 'DNS' || (pkt.dnsQuery && pkt.dnsQuery.trim().length > 0)) {
     return {
       transport,
       protocol: 'DNS',
+      protocolRole: 'network_control',
       dissectorConfirmed: dissector === 'DNS' || Boolean(pkt.dnsQuery),
       evidence: pkt.dnsQuery
         ? `DNS dissector query (${pkt.dnsQuery.trim()})`
@@ -207,27 +364,29 @@ export function analyzeProtocol(pkt: RawPacketMetadata): ProtocolAnalysisResult 
     };
   }
 
-  // 3. Confirmed mDNS
+  // 4. Confirmed mDNS
   if (dissector === 'MDNS' || (transport === 'UDP' && (srcPort === 5353 || dstPort === 5353))) {
     return {
       transport,
       protocol: 'mDNS',
+      protocolRole: 'network_control',
       dissectorConfirmed: dissector === 'MDNS',
       evidence: dissector === 'MDNS' ? 'TShark mDNS dissector' : 'UDP port 5353 multicast DNS',
     };
   }
 
-  // 4. Confirmed SSDP
+  // 5. Confirmed SSDP
   if (dissector === 'SSDP' || (transport === 'UDP' && (srcPort === 1900 || dstPort === 1900))) {
     return {
       transport,
       protocol: 'SSDP',
+      protocolRole: 'network_control',
       dissectorConfirmed: dissector === 'SSDP',
       evidence: dissector === 'SSDP' ? 'TShark SSDP dissector' : 'UDP port 1900 SSDP discovery',
     };
   }
 
-  // 5. Confirmed DHCP
+  // 6. Confirmed DHCP
   if (
     dissector === 'DHCP' ||
     dissector === 'BOOTP' ||
@@ -236,43 +395,95 @@ export function analyzeProtocol(pkt: RawPacketMetadata): ProtocolAnalysisResult 
     return {
       transport,
       protocol: 'DHCP',
+      protocolRole: 'network_control',
       dissectorConfirmed: dissector === 'DHCP' || dissector === 'BOOTP',
       evidence: dissector === 'DHCP' || dissector === 'BOOTP' ? `TShark ${dissector} dissector` : 'UDP ports 67/68 DHCP',
     };
   }
 
-  // 6. Confirmed QUIC
-  if (dissector === 'QUIC' || dissector.includes('QUIC')) {
+  // 7. Chat & Messaging Signaling Protocols (MQTT, XMPP, MTProto, IRC)
+  if (
+    dissector === 'MQTT' ||
+    dissector === 'MQTTS' ||
+    dissector === 'XMPP' ||
+    dissector === 'JABBER' ||
+    dissector === 'MTPROTO' ||
+    dissector === 'IRC'
+  ) {
+    const label = dissector === 'JABBER' ? 'XMPP' : dissector;
     return {
-      transport: 'UDP',
-      protocol: 'QUIC',
+      transport,
+      protocol: label,
+      protocolRole: 'chat_signaling',
       dissectorConfirmed: true,
-      evidence: pkt.tlsSni ? `TShark QUIC dissector (SNI: ${pkt.tlsSni})` : 'TShark QUIC dissector',
+      evidence: `TShark chat/messaging signaling dissector (${dissector})`,
     };
   }
 
-  // 7. DTLS / RTP / WebRTC media indicators (suspected WebRTC, NOT labeled confirmed STUN)
+  if (
+    transport === 'TCP' &&
+    !pkt.tlsSni &&
+    (srcPort === 5222 || dstPort === 5222 || srcPort === 5223 || dstPort === 5223 || srcPort === 8883 || dstPort === 8883 || srcPort === 1883 || dstPort === 1883)
+  ) {
+    const isXmpp = srcPort === 5222 || dstPort === 5222 || srcPort === 5223 || dstPort === 5223;
+    const label = isXmpp ? 'XMPP' : (srcPort === 8883 || dstPort === 8883 ? 'MQTTS' : 'MQTT');
+    return {
+      transport: 'TCP',
+      protocol: label,
+      protocolRole: 'chat_signaling',
+      dissectorConfirmed: false,
+      evidence: `Port-assisted messaging signaling heuristic (TCP port ${isXmpp ? '5222/5223' : '1883/8883'})`,
+    };
+  }
+
+  // 8. Confirmed QUIC
+  if (dissector === 'QUIC' || dissector.includes('QUIC')) {
+    const alpn = pkt.tlsAlpn?.trim() ? ` · ALPN ${pkt.tlsAlpn.trim()}` : '';
+    return {
+      transport: 'UDP',
+      protocol: 'QUIC',
+      protocolRole: 'encrypted_transport',
+      dissectorConfirmed: true,
+      evidence: pkt.tlsSni ? `TShark QUIC dissector (SNI: ${pkt.tlsSni}${alpn})` : `TShark QUIC dissector${alpn}`,
+    };
+  }
+
+  // 9. DTLS / RTP / SRTP / RTCP / WebRTC media indicators (suspected WebRTC/VoIP media, NOT labeled confirmed STUN)
+  const hasRtpFields =
+    Boolean(pkt.rtpDetected) ||
+    typeof pkt.rtpSeq === 'number' ||
+    Boolean(sanitizeRtpSsrc(pkt.rtpSsrc));
+
   if (
     dissector.startsWith('DTLS') ||
     dissector === 'RTP' ||
     dissector === 'SRTP' ||
     dissector === 'RTCP' ||
+    dissector === 'ZRTP' ||
     dissector === 'WEBRTC' ||
     pkt.dtlsHandshake ||
-    pkt.rtpDetected
+    hasRtpFields
   ) {
-    const protoLabel = dissector || (pkt.rtpDetected ? 'RTP' : 'DTLS');
+    const protoLabel = dissector.startsWith('DTLS')
+      ? 'DTLS'
+      : dissector || (hasRtpFields ? 'RTP' : 'DTLS');
+    const codecLabel = describeRtpPayloadType(pkt.rtpPayloadType);
+    const ssrc = sanitizeRtpSsrc(pkt.rtpSsrc);
+    const mediaMeta = [codecLabel, ssrc ? `SSRC ${ssrc}` : null].filter(Boolean).join(' · ');
     return {
       transport,
       protocol: protoLabel,
-      dissectorConfirmed: Boolean(dissector),
-      evidence: `WebRTC-adjacent media/handshake indicator (${protoLabel})`,
+      protocolRole: 'media_transport',
+      dissectorConfirmed: Boolean(dissector) || hasRtpFields || Boolean(pkt.dtlsHandshake),
+      evidence: mediaMeta
+        ? `Realtime VoIP/WebRTC media (${protoLabel}: ${mediaMeta})`
+        : `Realtime VoIP/WebRTC media or handshake indicator (${protoLabel})`,
       stunTurn: {
         category: 'suspected_webrtc',
-        messageType: `Suspected WebRTC (${protoLabel})`,
+        messageType: `Realtime Media (${protoLabel})`,
         stunMethod: null,
         stunClass: null,
-        attributesMeta: null,
+        attributesMeta: mediaMeta || null,
         positivelyDecoded: false,
         confidence: 'MEDIUM',
         evidence: `Observed ${protoLabel} media/DTLS transport without confirmed STUN header`,
@@ -280,46 +491,60 @@ export function analyzeProtocol(pkt: RawPacketMetadata): ProtocolAnalysisResult 
     };
   }
 
-  // 8. Confirmed TLS
+  // 10. Confirmed TLS
   if (
     dissector.startsWith('TLS') ||
     dissector === 'SSL' ||
-    (pkt.tlsSni && pkt.tlsSni.trim().length > 0)
+    (pkt.tlsSni && pkt.tlsSni.trim().length > 0) ||
+    (pkt.tlsJa3 && pkt.tlsJa3.trim().length > 0) ||
+    (pkt.tlsJa4 && pkt.tlsJa4.trim().length > 0)
   ) {
+    const alpn = pkt.tlsAlpn?.trim() ? ` · ALPN ${pkt.tlsAlpn.trim()}` : '';
+    const fpTag = pkt.tlsJa4?.trim()
+      ? ` · JA4 ${pkt.tlsJa4.trim().slice(0, 18)}`
+      : pkt.tlsJa3?.trim()
+      ? ` · JA3 ${pkt.tlsJa3.trim().slice(0, 12)}`
+      : '';
     return {
       transport,
       protocol: 'TLS',
-      dissectorConfirmed: dissector.startsWith('TLS') || Boolean(pkt.tlsSni),
-      evidence: pkt.tlsSni ? `TLS ClientHello SNI (${pkt.tlsSni.trim()})` : `TShark ${dissector || 'TLS'} dissector`,
+      protocolRole: 'encrypted_transport',
+      dissectorConfirmed: dissector.startsWith('TLS') || Boolean(pkt.tlsSni) || Boolean(pkt.tlsJa3) || Boolean(pkt.tlsJa4),
+      evidence: pkt.tlsSni
+        ? `TLS ClientHello SNI (${pkt.tlsSni.trim()}${alpn}${fpTag})`
+        : `TShark ${dissector || 'TLS'} dissector${alpn}${fpTag}`,
     };
   }
 
-  // 9. HTTP metadata when visible
+  // 11. HTTP metadata when visible
   if (dissector === 'HTTP' || (pkt.httpHost && pkt.httpHost.trim().length > 0)) {
     return {
       transport,
       protocol: 'HTTP',
+      protocolRole: 'encrypted_transport',
       dissectorConfirmed: dissector === 'HTTP' || Boolean(pkt.httpHost),
       evidence: pkt.httpHost ? `HTTP Host header (${pkt.httpHost.trim()})` : 'TShark HTTP dissector',
     };
   }
 
-  // 10. ICMP
+  // 12. ICMP
   if (transport === 'ICMP' || dissector === 'ICMP' || dissector === 'ICMPV6') {
     return {
       transport: 'ICMP',
       protocol: dissector === 'ICMPV6' ? 'ICMPv6' : 'ICMP',
+      protocolRole: 'network_control',
       dissectorConfirmed: true,
       evidence: `TShark ${dissector || 'ICMP'} dissector`,
     };
   }
 
-  // 11. Generic UDP — NEVER infer STUN solely from arbitrary UDP or port 3478!
+  // 13. Generic UDP — NEVER infer STUN solely from arbitrary UDP or port 3478!
   if (transport === 'UDP') {
     const highEphemeral = srcPort >= 1024 && dstPort >= 1024;
     return {
       transport: 'UDP',
       protocol: dissector && dissector !== 'UDP' ? dissector : 'UDP',
+      protocolRole: 'encrypted_transport',
       dissectorConfirmed: dissector === 'UDP',
       evidence: dissector && dissector !== 'UDP' ? `TShark ${dissector} over UDP` : 'Generic UDP datagram (no STUN/TURN dissection)',
       stunTurn: highEphemeral && !pkt.dnsQuery && !pkt.tlsSni
@@ -337,10 +562,11 @@ export function analyzeProtocol(pkt: RawPacketMetadata): ProtocolAnalysisResult 
     };
   }
 
-  // 12. Generic TCP / Other
+  // 14. Generic TCP / Other
   return {
     transport,
     protocol: dissector || transport,
+    protocolRole: 'encrypted_transport',
     dissectorConfirmed: Boolean(dissector),
     evidence: dissector ? `TShark ${dissector} over ${transport}` : `${transport} transport segment`,
   };
